@@ -9,5 +9,13 @@
     "abort": {
       "single_instance_allowed": "Only a single instance of this integration is allowed."
     }
+  },
+  "entity": {
+    "button": {
+      "reload": { "name": "Reload sentences" }
+    },
+    "sensor": {
+      "sentence_count": { "name": "Managed sentence entries" }
+    }
   }
 }

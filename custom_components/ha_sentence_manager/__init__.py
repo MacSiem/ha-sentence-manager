@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers.service import async_register_admin_service
 
@@ -33,6 +34,7 @@ _LOGGER = logging.getLogger(__name__)
 _FRONTEND_REGISTERED = "_frontend_registered"
 _PANEL_REGISTERED = "_panel_registered"
 _WS_REGISTERED = "_ws_registered"
+_PLATFORMS = (Platform.BUTTON, Platform.SENSOR)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -51,13 +53,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not bucket.get(_PANEL_REGISTERED):
         bucket[_PANEL_REGISTERED] = await async_register_panel(hass)
 
-    async def _handle_reload(_: ServiceCall) -> None:
+    async def _handle_reload(call: ServiceCall) -> None:
         """Service callback: ask the conversation integration to reload."""
         await hass.services.async_call(
-            "conversation", "reload", {}, blocking=True
+            "conversation", "reload", {}, blocking=True, context=call.context
         )
 
     async_register_admin_service(hass, DOMAIN, "reload", _handle_reload)
+
+    await hass.config_entries.async_forward_entry_setups(entry, _PLATFORMS)
 
     _LOGGER.debug("HA Sentence Manager set up (entry_id=%s)", entry.entry_id)
     return True
@@ -69,6 +73,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     Remove owned resource and sidebar panel; the static path remains safe to
     reuse if this integration is reinstalled in the same HA process.
     """
+    if not await hass.config_entries.async_unload_platforms(entry, _PLATFORMS):
+        return False
     hass.services.async_remove(DOMAIN, "reload")
     bucket = hass.data.get(DOMAIN, {})
     bucket.pop("storage", None)

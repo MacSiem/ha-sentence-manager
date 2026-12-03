@@ -9,5 +9,13 @@
     "abort": {
       "single_instance_allowed": "Dozwolona jest tylko jedna instancja tej integracji."
     }
+  },
+  "entity": {
+    "button": {
+      "reload": { "name": "Przeładuj zdania" }
+    },
+    "sensor": {
+      "sentence_count": { "name": "Własne wpisy zdań" }
+    }
   }
 }

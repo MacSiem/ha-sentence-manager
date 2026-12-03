@@ -33,6 +33,7 @@ import tempfile
 import threading
 import uuid
 from urllib.parse import quote, unquote
+from collections.abc import Callable
 from typing import Any
 
 import yaml
@@ -66,6 +67,7 @@ class SentenceStorage:
     def __init__(self, hass: HomeAssistant) -> None:
         """Bind the storage helper to a Home Assistant instance."""
         self.hass = hass
+        self.on_change: Callable[[], None] | None = None
         # Only synchronous executor work takes this lock, never the event loop.
         # Guard the whole read/check/write, including the parallel ID sidecar.
         # The domain bucket survives config-entry unload/reload. Old executor
@@ -75,7 +77,9 @@ class SentenceStorage:
 
     # ---------------------------------------------------------------- public
 
-    async def list_all(self, language: str | None = None) -> list[dict[str, Any]]:
+    async def list_all(
+        self, language: str | None = None, *, require_complete: bool = False
+    ) -> list[dict[str, Any]]:
         """Return every persisted sentence as a flat list of normalized dicts.
 
         Each dict has shape::
@@ -92,7 +96,9 @@ class SentenceStorage:
         If ``language`` is given, only that language's files are scanned.
         Missing directories yield an empty list rather than an error.
         """
-        return await self.hass.async_add_executor_job(self._list_all_sync, language)
+        return await self.hass.async_add_executor_job(
+            self._list_all_sync, language, require_complete
+        )
 
     async def get_one(self, sentence_id: str) -> dict[str, Any] | None:
         """Return the normalized dict for a single sentence id, or ``None``."""
@@ -124,6 +130,8 @@ class SentenceStorage:
             response,
             sentence_id,
         )
+        if self.on_change is not None:
+            self.on_change()
         return sentence_id
 
     async def update(self, sentence_id: str, patch: dict[str, Any], revision: str) -> bool:
@@ -137,9 +145,12 @@ class SentenceStorage:
         if parsed is None:
             return False
         lang, intent, _ = parsed
-        return await self.hass.async_add_executor_job(
+        changed = await self.hass.async_add_executor_job(
             self._update_sync, lang, intent, sentence_id, patch, revision
         )
+        if changed and self.on_change is not None:
+            self.on_change()
+        return changed
 
     async def delete(self, sentence_id: str, revision: str) -> bool:
         """Remove an entry; drop the file (and sidecar) if it ends up empty."""
@@ -147,9 +158,12 @@ class SentenceStorage:
         if parsed is None:
             return False
         lang, intent, _ = parsed
-        return await self.hass.async_add_executor_job(
+        changed = await self.hass.async_add_executor_job(
             self._delete_sync, lang, intent, sentence_id, revision
         )
+        if changed and self.on_change is not None:
+            self.on_change()
+        return changed
 
     # ---------------------------------------------------------------- path helpers
 
@@ -233,7 +247,9 @@ class SentenceStorage:
         except FileNotFoundError:
             return None
 
-    def _load_with_revision(self, path: str) -> tuple[dict[str, Any] | None, str | None]:
+    def _load_with_revision(
+        self, path: str, *, require_complete: bool = False
+    ) -> tuple[dict[str, Any] | None, str | None]:
         """Parse the same bytes whose digest is sent to the card."""
         try:
             with open(path, "rb") as handle:
@@ -242,9 +258,13 @@ class SentenceStorage:
         except FileNotFoundError:
             return None, None
         except (yaml.YAMLError, OSError) as err:
+            if require_complete:
+                raise ValueError("Could not read managed sentences") from err
             _LOGGER.warning("Failed to load %s: %s", path, err)
             return None, None
         if not isinstance(loaded, dict):
+            if require_complete:
+                raise ValueError("Invalid managed sentence file")
             _LOGGER.warning("Unexpected top-level YAML shape in %s", path)
             return None, None
         return loaded, hashlib.sha256(raw).hexdigest()
@@ -416,7 +436,9 @@ class SentenceStorage:
     # ---------------------------------------------------------------- list / get
 
     @_serialized_io
-    def _list_all_sync(self, language: str | None) -> list[dict[str, Any]]:
+    def _list_all_sync(
+        self, language: str | None, require_complete: bool = False
+    ) -> list[dict[str, Any]]:
         root = self._root()
         if not os.path.isdir(root):
             return []
@@ -438,18 +460,24 @@ class SentenceStorage:
                 if os.path.commonpath((root, os.path.realpath(path))) != root:
                     _LOGGER.warning("Skipping sentence path outside custom_sentences")
                     continue
-                loaded, revision = self._load_with_revision(path)
+                loaded, revision = self._load_with_revision(path, require_complete=require_complete)
                 if not loaded:
                     continue
                 intents = loaded.get("intents") or {}
                 if not isinstance(intents, dict):
+                    if require_complete:
+                        raise ValueError("Invalid managed sentence intents")
                     _LOGGER.warning("Malformed intents block in %s", path)
                     continue
                 for intent, block in intents.items():
                     if not isinstance(block, dict):
+                        if require_complete:
+                            raise ValueError("Invalid managed sentence entries")
                         continue
                     data = (block or {}).get("data") or []
                     if not isinstance(data, list):
+                        if require_complete:
+                            raise ValueError("Invalid managed sentence entries")
                         continue
                     meta_path = self._meta_path_for(lang, str(intent))
                     aligned, dirty = self._ids_for(lang, str(intent), data, meta_path)

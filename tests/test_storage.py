@@ -464,5 +464,18 @@ class ConcurrentSaveTests(unittest.TestCase):
             self.assertEqual(set(ids), {row["id"] for row in rows})
             self.assertEqual({"qa phrase 1", "qa phrase 2"}, {row["sentences"][0] for row in rows})
 
+class CompleteCountSourceTests(unittest.TestCase):
+    def test_strict_reader_distinguishes_empty_from_corrupt_managed_yaml(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            storage = SentenceStorage(_FakeHass(root))
+            self.assertEqual([], storage._list_all_sync(None, require_complete=True))
+            path = Path(storage._path_for("en", "QAStatus"))
+            path.parent.mkdir(parents=True)
+            path.write_text("invalid: [", encoding="utf-8")
+            self.assertEqual([], storage._list_all_sync(None))
+            with self.assertRaisesRegex(ValueError, "Could not read managed sentences"):
+                storage._list_all_sync(None, require_complete=True)
+
+
 if __name__ == "__main__":
     unittest.main()
