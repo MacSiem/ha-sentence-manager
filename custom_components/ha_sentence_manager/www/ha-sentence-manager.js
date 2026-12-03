@@ -972,7 +972,7 @@ button:focus-visible,summary:focus-visible,a:focus-visible,input:focus-visible,s
 .tabs button[data-tab]:focus-visible { outline-offset:-3px; }
 .ht-tab-picker { display:none;min-width:0;gap:6px;margin:0 0 16px; }
 .ht-tab-picker select { width:100%;font:inherit;color:var(--primary-text-color,inherit);background:var(--card-background-color,transparent);padding:8px;border:1px solid var(--divider-color,#aaa);border-radius:8px; }
-.tabs[hidden],.ht-tab-picker[hidden] { display:none !important; }
+.tabs[hidden],.ht-tab-picker[hidden],[data-sentence-private][hidden] { display:none !important; }
 .donate-section[data-source="own-card"] a { min-height:44px;min-width:44px; }
 .intro-banner,.tip-banner { padding-right:64px !important; }
 @container ha-tools-card (width < 280px) {
@@ -1511,6 +1511,7 @@ class HASentenceManager extends HTMLElement {
     const epoch = this._dataEpoch;
     this._sentenceReadsPending++;
     const previousError = this._apiError;
+    const wasAccessPending = this._sentenceAccessPending;
     const requestedLanguage = this._currentLanguage;
     const listGeneration = ++this._sentenceListGeneration;
     const groupAll = (refreshGroup || (background && (this.currentTab === 'ha-sentences' || this._haSentences))) && !Object.hasOwn(this._haSentences || {}, '_sourceFile');
@@ -1533,7 +1534,7 @@ class HASentenceManager extends HTMLElement {
       if (e?.code === 'unauthorized') this._sentenceAccessPending = false;
       this._updateSentenceReadAccess(e);
       this._apiError = this._sentenceReadDenied ? this._sentenceReadDeniedMessage() : e.message || String(e);
-      if (background && this._apiError === previousError && !this.shadowRoot?.querySelector('.tab-content[style*="visibility"]')) return;
+      if (background && this._apiError === previousError && !wasAccessPending) return;
       preserveDrafts ? this._renderPreservingDrafts() : this.render();
       return;
     }
@@ -1551,7 +1552,7 @@ class HASentenceManager extends HTMLElement {
       _allSentences: Array.isArray(item.sentences) ? item.sentences.slice() : [],
     }));
     if (background && !previousError && JSON.stringify(rows) === JSON.stringify(this.sentences) &&
-        JSON.stringify(grouped) === JSON.stringify(this._haSentences) && !this._haSentencesError && !this.shadowRoot?.querySelector('.tab-content[style*="visibility"]')) return;
+        JSON.stringify(grouped) === JSON.stringify(this._haSentences) && !this._haSentencesError && !wasAccessPending) return;
     this.sentences = rows;
     this._haSentences = grouped;
     if (applyGroup) this._haSentencesError = null;
@@ -1732,6 +1733,7 @@ class HASentenceManager extends HTMLElement {
   }
 
   testSentenceMatching(testInput) {
+    if (this._sentenceAccessPending) return [];
     const results = [];
     this.sentences.forEach((sentence, index) => {
       const pattern = sentence.trigger.replace(/\{[^}]+\}/g, '([\\w\\s-]+)');
@@ -1756,6 +1758,7 @@ class HASentenceManager extends HTMLElement {
   }
 
   exportAsYaml() {
+    if (this._sentenceAccessPending) return 'custom_sentences:\n';
     let yaml = 'custom_sentences:\n';
     this.sentences.forEach(sentence => {
       yaml += `  - trigger: ${JSON.stringify(sentence.trigger)}\n`;
@@ -2503,7 +2506,7 @@ class HASentenceManager extends HTMLElement {
         <button class="btn" id="retry-sentences-btn">${this._lang === 'pl' ? 'Spróbuj ponownie' : 'Retry'}</button>
       </div>` : ''}
       ${this._sentenceAccessPending ? `<div role="status">${this._lang === 'pl' ? 'Sprawdzanie dostępu…' : 'Checking access…'}</div>` : ''}
-      <div class="tab-content active" ${this._sentenceAccessPending ? 'style="visibility: hidden"' : ''}>
+      <div class="tab-content active">
         ${this._renderTabContent()}
       </div>
     `;
@@ -2707,7 +2710,7 @@ class HASentenceManager extends HTMLElement {
         <div class="ha-sentences-section">
           <h2>🏠 ${this._lang === 'pl' ? 'Własne zdania HA' : 'HA Custom Sentences'}</h2>
           <p class="section-desc">${this._lang === 'pl' ? 'Niestandardowe komendy głosowe skonfigurowane w Home Assistant.' : 'Custom voice commands configured in Home Assistant.'}</p>
-          ${contentHtml}
+          <div data-sentence-private ${this._sentenceAccessPending && this._haSentences && !Object.hasOwn(this._haSentences, '_sourceFile') ? 'hidden inert' : ''}>${contentHtml}</div>
           <div style="margin-top:20px;padding:16px;background:var(--bento-bg,#f8fafc);border:1px solid var(--bento-border,#e2e8f0);border-radius:10px">
             <h3 style="margin:0 0 8px;font-size:14px">${this._lang === 'pl' ? 'Sterowanie głosowe' : 'Voice Control'}</h3>
             <p style="margin:0 0 8px;font-size:12px;color:var(--bento-text-secondary,#64748B)">${this._lang === 'pl' ? 'Po dodaniu zdań sprawdź wynik przeładowania HA, a następnie przetestuj je w Assist.' : 'After adding sentences, check the HA reload result, then test them in Assist.'}</p>
@@ -2804,11 +2807,11 @@ class HASentenceManager extends HTMLElement {
     if (!this._canManageSentences()) return this._sentenceReadOnlyNotice();
     return `
       <div class="tab-panel ${this.currentTab === 'editor' ? 'active' : ''}" data-tab-content="editor">
-        <div class="editor-section">
+        <div class="editor-section" data-sentence-private ${this._sentenceAccessPending && this.editingId !== null ? 'hidden inert' : ''}>
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;flex-wrap:wrap;gap:8px;">
             <h2 style="margin:0;">${this.editingIndex !== null ? (this._lang === 'pl' ? '✏️ Edytuj zdanie' : '✏️ Edit sentence') : (this._lang === 'pl' ? '➕ Nowe zdanie' : '➕ New sentence')}</h2>
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;min-width:0;">
-              <select id="sentence-selector" style="min-width:220px;padding:8px 12px;font-size:13px;border-radius:var(--bento-radius-sm);border:1.5px solid var(--bento-border);background:var(--bento-card);color:var(--bento-text);">
+              <select id="sentence-selector" data-sentence-private ${this._sentenceAccessPending ? 'hidden inert' : ''} style="min-width:220px;padding:8px 12px;font-size:13px;border-radius:var(--bento-radius-sm);border:1.5px solid var(--bento-border);background:var(--bento-card);color:var(--bento-text);">
                 <option value="">${this._lang === 'pl' ? 'Wybierz zdanie do edycji...' : 'Choose a sentence to edit...'}</option>
                 ${this.sentences.map((s, i) => `<option value="${i}">${_esc(s.trigger.substring(0, 50))}${s.trigger.length > 50 ? '...' : ''} [${_esc(s.intent)}]</option>`).join('')}
               </select>
@@ -2874,7 +2877,7 @@ class HASentenceManager extends HTMLElement {
 
   async _retrySentenceReads() {
     const epoch = this._dataEpoch;
-    await this._reloadFromApi();
+    await this._reloadFromApi({ preserveDrafts: true });
     if (this._disconnectPending || epoch !== this._dataEpoch || !this._hass || this._apiError) return;
     await this._loadHaSentences();
   }
@@ -2893,7 +2896,7 @@ class HASentenceManager extends HTMLElement {
         <div class="list-section">
           <h2>${this._lang === 'pl' ? 'Własne zdania' : 'Custom Sentences'}</h2>
           <input type="text" id="search-input" placeholder="${this._lang === 'pl' ? 'Szukaj zdań...' : 'Search sentences...'}" class="search-input">
-          <div class="sentences-list">
+          <div class="sentences-list" data-sentence-private ${this._sentenceAccessPending ? 'hidden inert' : ''}>
             ${this.sentences.length === 0 && !this._apiError ? `<p class="empty-state">${emptyMessage}</p>` : ''}
             ${grouped.map(group => `
               <div class="sentence-group">
@@ -3031,7 +3034,7 @@ class HASentenceManager extends HTMLElement {
             <button type="button" class="btn btn-primary" id="download-sentence-report-btn" ${this._sentenceReportAvailable() ? '' : 'disabled'}>${this._lang === 'pl' ? 'Pobierz raport' : 'Download report'}</button>
           </div>
 
-          <div class="export-container">
+          <div class="export-container" data-sentence-private ${this._sentenceAccessPending ? 'hidden inert' : ''}>
             <h3>${this._lang === 'pl' ? 'Eksport do YAML' : 'Export as YAML'}</h3>
             <p>${this._lang === 'pl' ? 'Lokalny YAML do ponownego importu zawiera pełną treść zdań. Kopiowanie do schowka zachowuje konfigurację.' : 'Local YAML for re-import contains the complete sentence content. Copying to the clipboard preserves configuration.'}</p>
             <textarea id="yaml-output" class="yaml-editor" readonly>${_esc(this.exportAsYaml())}</textarea>

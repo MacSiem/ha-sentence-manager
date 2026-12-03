@@ -243,7 +243,7 @@ test('visibility return hides cached data until an immediate authorization read'
     hass.callWS = async () => { calls++; return pending.promise; };
     hidden = false; window.document.dispatchEvent(new window.Event('visibilitychange'));
     assert.equal(calls, 1);
-    assert.ok(root.querySelector('.tab-content').hidden || root.querySelector('.tab-content').style.visibility === 'hidden');
+    assert.ok(root.getElementById('yaml-output').closest('[data-sentence-private]').hidden);
     pending.reject(Object.assign(new Error('Denied'), { code: 'unauthorized' }));
     await turn();
     assert.equal(root.getElementById('yaml-output'), null);
@@ -259,12 +259,12 @@ test('role change immediately revalidates and keeps cached content hidden on net
     hass.callWS = async () => { calls++; return waiting.promise; };
     card.hass = { ...hass, user: { ...hass.user, is_admin: false } };
     assert.equal(calls, 1);
-    assert.equal(root.querySelector('.tab-content').style.visibility, 'hidden');
+    assert.equal(root.getElementById('yaml-output').closest('[data-sentence-private]').hidden, true);
     assert.match(root.querySelector('[role="status"]').textContent, /Checking access/);
     waiting.reject(new Error('offline')); await turn();
-    assert.equal(root.querySelector('.tab-content').style.visibility, 'hidden');
+    assert.equal(root.getElementById('yaml-output').closest('[data-sentence-private]').hidden, true);
     card.hass.callWS = async () => []; await card._retrySentenceReads();
-    assert.equal(root.querySelector('.tab-content').style.visibility, '');
+    assert.equal(root.getElementById('yaml-output').closest('[data-sentence-private]').hidden, false);
     assert.doesNotMatch(card.exportAsYaml(), /Private phrase/);
   } finally { dom.window.close(); }
 });
@@ -279,5 +279,36 @@ test('a language change during a filtered read discards the old language respons
     await read; await turn();
     assert.equal(calls, 2);
     assert.equal(card.sentences[0].trigger, 'Polish phrase');
+  } finally { dom.window.close(); }
+});
+
+test('visibility revalidation keeps the independent Test controls and focused draft visible', async () => {
+  const { dom, window, card, hass, root } = await fixture({ default_tab: 'test' }, false);
+  try {
+    const input = root.getElementById('test-input'); input.value = 'my draft'; input.focus(); input.setSelectionRange(2, 5);
+    const waiting = deferred(); hass.callWS = async () => waiting.promise;
+    Object.defineProperty(window.document, 'hidden', { configurable: true, value: false });
+    window.document.dispatchEvent(new window.Event('visibilitychange'));
+    const current = root.getElementById('test-input');
+    assert.equal(root.querySelector('.tab-content').style.visibility, '');
+    assert.equal(current.value, 'my draft'); assert.equal(root.activeElement, current);
+    assert.deepEqual([current.selectionStart, current.selectionEnd], [2, 5]);
+    assert.ok(root.getElementById('test-ha-btn'));
+    waiting.resolve([]); await turn();
+  } finally { dom.window.close(); }
+});
+
+test('physical Retry after visibility read failure preserves editor draft and focus', async () => {
+  const { dom, window, card, hass, root } = await fixture({ default_tab: 'editor' });
+  try {
+    let input = root.getElementById('trigger-input'); input.value = 'unsaved draft'; input.focus(); input.setSelectionRange(2, 7);
+    hass.callWS = async () => { throw new Error('offline'); };
+    Object.defineProperty(window.document, 'hidden', { configurable: true, value: false });
+    window.document.dispatchEvent(new window.Event('visibilitychange')); await turn();
+    hass.callWS = async () => [];
+    root.getElementById('retry-sentences-btn').click(); await turn(); await turn();
+    input = root.getElementById('trigger-input');
+    assert.equal(input.value, 'unsaved draft'); assert.equal(root.activeElement, input);
+    assert.deepEqual([input.selectionStart, input.selectionEnd], [2, 7]);
   } finally { dom.window.close(); }
 });
