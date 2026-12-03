@@ -1,0 +1,170 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { JSDOM } = require('jsdom');
+
+const source = readFileSync('custom_components/ha_sentence_manager/www/ha-sentence-manager.js', 'utf8');
+const allTabs = ['ha-sentences', 'editor', 'list', 'test', 'export', 'actions'];
+const turn = () => new Promise(resolve => setImmediate(resolve));
+
+async function fixture(config, admin = true) {
+  const dom = new JSDOM('', { runScripts: 'dangerously', pretendToBeVisual: true, url: 'http://localhost/' });
+  const { window } = dom;
+  window.eval(source);
+  const card = window.document.createElement('ha-sentence-manager');
+  const requests = [];
+  const hass = {
+    language: 'en', user: { id: 'qa', is_admin: admin }, states: {},
+    callWS: async message => { requests.push(message.type); return []; },
+  };
+  card.setConfig(config);
+  window.document.body.append(card);
+  card.hass = hass;
+  await turn();
+  return { dom, window, card, hass, requests, root: card.shadowRoot };
+}
+
+function assertTabs(root, tabs, active) {
+  assert.deepEqual([...root.querySelectorAll('.tabs [data-tab]')].map(button => button.dataset.tab), tabs);
+  assert.equal(root.querySelector('.tabs [aria-pressed="true"]').dataset.tab, active);
+  const picker = root.getElementById('ha-tools-tab-picker');
+  assert.deepEqual([...picker.options].map(option => option.value), tabs);
+  assert.equal(picker.value, active);
+}
+
+test('older cards and invalid tab lists keep the six tabs and the help panel', async () => {
+  for (const config of [{}, { tabs: [] }, { tabs: ['constructor', 'unknown'] }, { tabs: 'editor', default_tab: '__proto__' }]) {
+    const { dom, root } = await fixture(config);
+    try {
+      assertTabs(root, allTabs, 'ha-sentences');
+      assert.ok(root.getElementById('tip-banner'));
+      assert.ok(root.querySelector('[data-tab-content="ha-sentences"]'));
+    } finally { dom.window.close(); }
+  }
+});
+
+test('visible tabs use configured order, remove duplicates and fall back when the startup tab is hidden', async () => {
+  const config = { tabs: ['test', 'editor', 'test', '<unknown>', 'list'], default_tab: 'export', show_help: false };
+  const { dom, window, card, root, requests } = await fixture(config);
+  try {
+    assertTabs(root, ['test', 'editor', 'list'], 'test');
+    assert.equal(root.getElementById('tip-banner'), null);
+    assert.ok(root.getElementById('test-input'));
+    const picker = root.getElementById('ha-tools-tab-picker');
+    picker.value = 'list';
+    picker.dispatchEvent(new window.Event('change', { bubbles: true }));
+    assertTabs(root, ['test', 'editor', 'list'], 'list');
+    const oldEditorButton = root.querySelector('[data-tab="editor"]');
+    card.setConfig({ ...config, tabs: ['test', 'list'], show_help: true });
+    assertTabs(root, ['test', 'list'], 'list');
+    assert.ok(root.getElementById('tip-banner'));
+    oldEditorButton.click();
+    card.setActiveTab('editor');
+    card.editSentence(0);
+    assertTabs(root, ['test', 'list'], 'list');
+    assert.equal(root.querySelector('[data-edit]'), null);
+    assert.deepEqual(requests, ['ha_sentence_manager/list']);
+  } finally { dom.window.close(); }
+});
+
+test('startup preferences and role changes retain existing editor and import authorization', async () => {
+  const { dom, card, hass, root, requests } = await fixture({ tabs: ['editor', 'export'], default_tab: 'editor' }, false);
+  try {
+    assertTabs(root, ['editor', 'export'], 'editor');
+    assert.match(root.querySelector('.tab-content').textContent, /administrator/);
+    assert.equal(root.getElementById('save-btn'), null);
+    card.setActiveTab('export');
+    assert.ok(root.getElementById('yaml-output'));
+    assert.equal(root.getElementById('yaml-input'), null);
+    card.setActiveTab('editor');
+    card.hass = { ...hass, user: { ...hass.user, is_admin: true } };
+    root.getElementById('trigger-input').value = 'private draft';
+    card.hass = { ...hass, language: 'pl' };
+    assert.match(root.querySelector('.tab-content').textContent, /administrator/);
+    assert.equal(root.getElementById('trigger-input'), null);
+    assert.deepEqual(requests, ['ha_sentence_manager/list']);
+  } finally { dom.window.close(); }
+});
+
+test('HA config echoes, ordinary state updates, and translation preserve the active draft', async () => {
+  const config = { tabs: ['editor', 'export'], default_tab: 'editor' };
+  const { dom, card, hass, root, requests } = await fixture(config);
+  try {
+    root.querySelector('[data-tab="export"]').click();
+    const draft = root.getElementById('yaml-input');
+    draft.value = 'draft YAML for import';
+    draft.focus();
+    draft.setSelectionRange(1, 8, 'backward');
+    draft.scrollTop = 42;
+    draft.scrollLeft = 13;
+    root.querySelector('.tabs').scrollLeft = 24;
+    card.hass = { ...hass, states: { 'sensor.qa': { state: 'changed' } } };
+    assert.equal(root.getElementById('yaml-input'), draft);
+    card.setConfig({ ...config, show_help: false });
+    card.hass = { ...hass, language: 'pl' };
+    assertTabs(root, ['editor', 'export'], 'export');
+    const input = root.getElementById('yaml-input');
+    assert.equal(input.value, 'draft YAML for import');
+    assert.equal(root.activeElement, input);
+    assert.deepEqual([input.selectionStart, input.selectionEnd, input.selectionDirection], [1, 8, 'backward']);
+    assert.equal(input.scrollTop, 42);
+    assert.equal(input.scrollLeft, 13);
+    assert.equal(root.querySelector('.tabs').scrollLeft, 24);
+    assert.match(root.querySelector('[data-tab="export"]').textContent, /Import\/Eksport/);
+    assert.deepEqual(requests, ['ha_sentence_manager/list']);
+  } finally { dom.window.close(); }
+});
+
+test('visual editor round-trips options to HA and the live preview without replacing localized controls', async () => {
+  const config = { type: 'custom:ha-sentence-manager', title: 'Voice', tabs: ['test', 'editor', 'list'],
+    default_tab: 'test', show_help: true, unknown: { keep: true } };
+  const { dom, window, card, root } = await fixture(config);
+  try {
+    const editor = window.customElements.get('ha-sentence-manager').getConfigElement();
+    editor.setConfig(config);
+    window.document.body.append(editor);
+    const select = editor.querySelector('#default_tab');
+    const help = editor.querySelector('#show_help');
+    const events = [];
+    editor.addEventListener('config-changed', event => {
+      const updated = JSON.parse(JSON.stringify(event.detail.config));
+      events.push(updated);
+      editor.setConfig(updated);
+      card.setConfig(updated);
+    });
+
+    select.focus();
+    editor.hass = { language: 'pl-PL' };
+    assert.equal(window.document.activeElement, select);
+    assert.match(select.labels[0].textContent, /Zakładka startowa/);
+    assert.match(editor.querySelector('legend').textContent, /Widoczne zakładki/);
+    assert.match(help.labels[0].textContent, /Pokaż pomoc/);
+    assert.equal(select.options[select.selectedIndex].textContent, 'Test');
+    select.value = 'editor';
+    select.dispatchEvent(new window.Event('change', { bubbles: true }));
+    assertTabs(root, ['test', 'editor', 'list'], 'editor');
+    help.click();
+    assert.equal(root.getElementById('tip-banner'), null);
+
+    editor.querySelector('[data-tab-setting="editor"]').click();
+    assertTabs(root, ['test', 'list'], 'test');
+    assert.equal(select.value, '');
+    assert.equal(select.querySelector('[value="editor"]').disabled, true);
+    assert.deepEqual(events[2], {
+      type: 'custom:ha-sentence-manager', title: 'Voice', tabs: ['test', 'list'],
+      show_help: false, unknown: { keep: true },
+    });
+    editor.hass = { language: 'en' };
+    assert.equal(editor.querySelector('#default_tab'), select);
+    assert.match(select.labels[0].textContent, /Default tab/);
+    assert.match(help.labels[0].textContent, /Show help/);
+    assert.deepEqual(config.tabs, ['test', 'editor', 'list']);
+    assert.equal(config.show_help, true);
+
+    editor.querySelector('[data-tab-setting="test"]').click();
+    assertTabs(root, ['list'], 'list');
+    const last = editor.querySelector('[data-tab-setting="list"]');
+    assert.equal(last.checked, true);
+    assert.equal(last.disabled, true);
+  } finally { dom.window.close(); }
+});
