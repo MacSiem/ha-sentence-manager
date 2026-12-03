@@ -82,7 +82,7 @@ test('startup preferences and role changes retain existing editor and import aut
     card.hass = { ...hass, language: 'pl' };
     assert.match(root.querySelector('.tab-content').textContent, /administrator/);
     assert.equal(root.getElementById('trigger-input'), null);
-    assert.deepEqual(requests, ['ha_sentence_manager/list']);
+    assert.deepEqual(requests, ['ha_sentence_manager/list', 'ha_sentence_manager/list', 'ha_sentence_manager/list']);
   } finally { dom.window.close(); }
 });
 
@@ -192,5 +192,92 @@ test('a household card removes revoked sentences and exports, and skips unchange
     await refresh();
     assert.match(root.getElementById('yaml-output').value, /Updated phrase/);
     assert.doesNotMatch(root.getElementById('yaml-output').value, /Private phrase/);
+  } finally { dom.window.close(); }
+});
+
+const deferred = () => { let resolve, reject; const promise = new Promise((ok, no) => { resolve = ok; reject = no; }); return { promise, resolve, reject }; };
+const savedItem = { id: 'one', revision: 'r1', language: 'en', intent: 'Example', sentences: ['Private phrase'] };
+
+test('delete fences older list and grouped responses and refreshes both views', async () => {
+  const { dom, window, card, hass } = await fixture({ default_tab: 'ha-sentences' });
+  try {
+    hass.callWS = async () => [savedItem];
+    await card._reloadFromApi({ background: true });
+    const old = deferred();
+    hass.callWS = async msg => msg.type === 'ha_sentence_manager/list' ? old.promise : { ok: true };
+    const pending = card._reloadFromApi({ background: true });
+    window.confirm = () => true;
+    hass.callWS = async msg => msg.type === 'ha_sentence_manager/list' ? [] : { ok: true };
+    await card.deleteSentence('one');
+    old.resolve([savedItem]);
+    await pending;
+    assert.equal(card.sentences.length, 0);
+    assert.equal(card._haSentences, null);
+  } finally { dom.window.close(); }
+});
+
+test('in-flight refresh preserves locally parsed YAML with and without a filename', async () => {
+  for (const filename of ['', 'local.yaml']) {
+    const { dom, card, hass, root } = await fixture({ default_tab: 'ha-sentences' });
+    try {
+      const old = deferred(); hass.callWS = async () => old.promise;
+      const pending = card._reloadFromApi({ background: true });
+      root.getElementById('ha-yaml-paste').value = 'language: en\nintents:\n  LocalIntent:\n    data:\n      - sentences:\n          - local phrase';
+      root.getElementById('ha-new-file-name').value = filename;
+      root.getElementById('parse-ha-yaml-btn').click();
+      assert.ok(card._haSentences?.intents.LocalIntent);
+      old.resolve([savedItem]); await pending;
+      assert.ok(card._haSentences?.intents.LocalIntent);
+    } finally { dom.window.close(); }
+  }
+});
+
+test('visibility return hides cached data until an immediate authorization read', async () => {
+  const { dom, window, card, hass, root } = await fixture({ default_tab: 'export' }, false);
+  try {
+    hass.callWS = async () => [savedItem];
+    await card._reloadFromApi({ background: true });
+    let hidden = true; Object.defineProperty(window.document, 'hidden', { configurable: true, get: () => hidden });
+    window.document.dispatchEvent(new window.Event('visibilitychange'));
+    const pending = deferred(); let calls = 0;
+    hass.callWS = async () => { calls++; return pending.promise; };
+    hidden = false; window.document.dispatchEvent(new window.Event('visibilitychange'));
+    assert.equal(calls, 1);
+    assert.ok(root.querySelector('.tab-content').hidden || root.querySelector('.tab-content').style.visibility === 'hidden');
+    pending.reject(Object.assign(new Error('Denied'), { code: 'unauthorized' }));
+    await turn();
+    assert.equal(root.getElementById('yaml-output'), null);
+    assert.doesNotMatch(card.exportAsYaml(), /Private phrase/);
+  } finally { dom.window.close(); }
+});
+
+test('role change immediately revalidates and keeps cached content hidden on network failure', async () => {
+  const { dom, card, hass, root } = await fixture({ default_tab: 'export' }, true);
+  try {
+    hass.callWS = async () => [savedItem]; await card._reloadFromApi({ background: true });
+    const waiting = deferred(); let calls = 0;
+    hass.callWS = async () => { calls++; return waiting.promise; };
+    card.hass = { ...hass, user: { ...hass.user, is_admin: false } };
+    assert.equal(calls, 1);
+    assert.equal(root.querySelector('.tab-content').style.visibility, 'hidden');
+    assert.match(root.querySelector('[role="status"]').textContent, /Checking access/);
+    waiting.reject(new Error('offline')); await turn();
+    assert.equal(root.querySelector('.tab-content').style.visibility, 'hidden');
+    card.hass.callWS = async () => []; await card._retrySentenceReads();
+    assert.equal(root.querySelector('.tab-content').style.visibility, '');
+    assert.doesNotMatch(card.exportAsYaml(), /Private phrase/);
+  } finally { dom.window.close(); }
+});
+
+test('a language change during a filtered read discards the old language response', async () => {
+  const { dom, card, hass } = await fixture({ default_tab: 'list' });
+  try {
+    const old = deferred(); card._currentLanguage = 'en';
+    let calls = 0;
+    hass.callWS = async () => ++calls === 1 ? old.promise : [{ ...savedItem, language: 'pl', sentences: ['Polish phrase'] }];
+    const read = card._reloadFromApi(); card._currentLanguage = 'pl'; old.resolve([savedItem]);
+    await read; await turn();
+    assert.equal(calls, 2);
+    assert.equal(card.sentences[0].trigger, 'Polish phrase');
   } finally { dom.window.close(); }
 });

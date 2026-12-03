@@ -15,7 +15,7 @@ function fixture() {
   return {dom,card,hass};
 }
 
-test('mutable role loss clears the old editing identity before admin returns',()=>{
+test('mutable role loss clears the old editing identity before admin returns',async()=>{
   const {dom,card,hass}=fixture();
   try {
     card.editingId='en:QA:old';card.editingIndex=0;
@@ -25,6 +25,7 @@ test('mutable role loss clears the old editing identity before admin returns',()
     assert.equal(card.shadowRoot.querySelector('#trigger-input'),null);
     hass.user.is_admin=true;card.hass=hass;
     assert.equal(card.shadowRoot.querySelector('#trigger-input').value,'');
+    await new Promise(resolve=>setImmediate(resolve));
   } finally {dom.window.close();}
 });
 

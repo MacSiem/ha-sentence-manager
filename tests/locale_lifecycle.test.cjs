@@ -81,7 +81,9 @@ test('a simultaneous role and locale change still removes privileged editing and
   assert.equal(card.shadowRoot.querySelector('#trigger-input'), null);
   assert.equal(card.shadowRoot.querySelector('#save-btn'), null);
   assert.match(card.shadowRoot.querySelector('.tab-content').textContent, /administrator/);
-  assert.equal(requests.length, 1);
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].type, 'ha_sentence_manager/list');
+  await new Promise(resolve => setImmediate(resolve));
  } finally { dom.window.close(); }
 });
 for (const [tab, id, draft, translatedPlaceholder] of [

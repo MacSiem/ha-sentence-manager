@@ -1021,6 +1021,11 @@ class HASentenceManager extends HTMLElement {
     this._hass = null;
     this._dataEpoch = 0;
     this._sentenceReadsPending = 0;
+    this._sentenceListGeneration = 0;
+    this._sentenceGroupGeneration = 0;
+    this._visibilityHandler = () => {
+      if (!this.ownerDocument.hidden && this._hass) this._revalidateSentenceAccess();
+    };
     this._sentenceUserId = undefined;
     this.config = {};
     this.sentences = [];           // populated from integration WS API once `hass` is set
@@ -1137,6 +1142,7 @@ class HASentenceManager extends HTMLElement {
     this._sentenceUserId = hass?.user?.id;
     this._sentenceAdmin = hass?.user?.is_admin === true;
     this._hass = hass;
+    if (prevHass && permissionsChanged && hass) this._revalidateSentenceAccess();
     this._scheduleSentenceRefresh();
     this._syncSentenceReportState();
     if (!hass) {
@@ -1419,17 +1425,26 @@ class HASentenceManager extends HTMLElement {
   async _apiCreate(payload) {
     this._requireSentenceAdmin();
     if (!this._hass) throw new Error('Home Assistant connection not ready');
-    return await this._hass.callWS({ type: 'ha_sentence_manager/create', ...payload });
+    const epoch = this._dataEpoch;
+    const result = await this._hass.callWS({ type: 'ha_sentence_manager/create', ...payload });
+    if (epoch === this._dataEpoch) this._invalidateSentenceReads();
+    return result;
   }
   async _apiUpdate(sentence_id, patch, revision) {
     this._requireSentenceAdmin();
     if (!this._hass) throw new Error('Home Assistant connection not ready');
-    return await this._hass.callWS({ type: 'ha_sentence_manager/update', sentence_id, patch, revision });
+    const epoch = this._dataEpoch;
+    const result = await this._hass.callWS({ type: 'ha_sentence_manager/update', sentence_id, patch, revision });
+    if (epoch === this._dataEpoch && result?.ok !== false) this._invalidateSentenceReads();
+    return result;
   }
   async _apiDelete(sentence_id, revision) {
     this._requireSentenceAdmin();
     if (!this._hass) throw new Error('Home Assistant connection not ready');
-    return await this._hass.callWS({ type: 'ha_sentence_manager/delete', sentence_id, revision });
+    const epoch = this._dataEpoch;
+    const result = await this._hass.callWS({ type: 'ha_sentence_manager/delete', sentence_id, revision });
+    if (epoch === this._dataEpoch && result?.ok !== false) this._invalidateSentenceReads();
+    return result;
   }
   async _apiReload() {
     this._requireSentenceAdmin();
@@ -1437,6 +1452,20 @@ class HASentenceManager extends HTMLElement {
     try { const result = await this._hass.callWS({ type: 'ha_sentence_manager/reload' }); return result?.ok === true; }
     catch (e) { console.warn('[ha-sentence-manager] reload failed'); return false; }
   }
+  _invalidateSentenceReads() {
+    this._sentenceListGeneration++;
+    this._sentenceGroupGeneration++;
+    this._haSentencesLoading = false;
+  }
+
+  _revalidateSentenceAccess() {
+    this._invalidateSentenceReads();
+    this._sentenceAccessPending = true;
+    this._sentencesLoaded = true;
+    this._renderPreservingDrafts();
+    this._reloadFromApi({ preserveDrafts: true, background: true, refreshGroup: true });
+  }
+
   _scheduleSentenceRefresh() {
     if (!this.isConnected || !this._hass || this._sentenceRefreshTimer) return;
     this._sentenceRefreshTimer = setInterval(() => {
@@ -1472,7 +1501,7 @@ class HASentenceManager extends HTMLElement {
     return Object.keys(grouped.intents).length ? grouped : null;
   }
 
-  async _reloadFromApi({ preserveDrafts = false, background = false } = {}) {
+  async _reloadFromApi({ preserveDrafts = false, background = false, refreshGroup = false } = {}) {
     // Map server entries → card row model. Server returns
     //   {id, language, intent, sentences:[...], slots, response}
     // The card UI works on a single trigger phrase per row; when a server entry
@@ -1482,24 +1511,34 @@ class HASentenceManager extends HTMLElement {
     const epoch = this._dataEpoch;
     this._sentenceReadsPending++;
     const previousError = this._apiError;
-    const groupAll = background && (this.currentTab === 'ha-sentences' || this._haSentences) && !this._haSentences?._sourceFile;
+    const requestedLanguage = this._currentLanguage;
+    const listGeneration = ++this._sentenceListGeneration;
+    const groupAll = (refreshGroup || (background && (this.currentTab === 'ha-sentences' || this._haSentences))) && !Object.hasOwn(this._haSentences || {}, '_sourceFile');
+    const groupGeneration = groupAll ? ++this._sentenceGroupGeneration : null;
     let items;
     try {
-      items = await this._apiList(groupAll ? null : this._currentLanguage || null);
-      if (this._disconnectPending || epoch !== this._dataEpoch || !this._hass) return;
-      this._sentenceReadsPending--;
+      items = await this._apiList(groupAll ? null : requestedLanguage || null);
+      if (epoch === this._dataEpoch) this._sentenceReadsPending--;
+      if (this._disconnectPending || epoch !== this._dataEpoch || listGeneration !== this._sentenceListGeneration || !this._hass) return;
+      if (!groupAll && requestedLanguage !== this._currentLanguage) {
+        this._reloadFromApi({ preserveDrafts: true, background, refreshGroup });
+        return;
+      }
+      this._sentenceAccessPending = false;
       this._apiError = null;
       this._updateSentenceReadAccess();
     } catch (e) {
-      if (this._disconnectPending || epoch !== this._dataEpoch || !this._hass) return;
-      this._sentenceReadsPending--;
+      if (epoch === this._dataEpoch) this._sentenceReadsPending--;
+      if (this._disconnectPending || epoch !== this._dataEpoch || listGeneration !== this._sentenceListGeneration || !this._hass) return;
+      if (e?.code === 'unauthorized') this._sentenceAccessPending = false;
       this._updateSentenceReadAccess(e);
       this._apiError = this._sentenceReadDenied ? this._sentenceReadDeniedMessage() : e.message || String(e);
-      if (background && this._apiError === previousError) return;
+      if (background && this._apiError === previousError && !this.shadowRoot?.querySelector('.tab-content[style*="visibility"]')) return;
       preserveDrafts ? this._renderPreservingDrafts() : this.render();
       return;
     }
-    const grouped = groupAll ? this._groupHaSentences(items) : this._haSentences;
+    const applyGroup = groupAll && groupGeneration === this._sentenceGroupGeneration && !Object.hasOwn(this._haSentences || {}, '_sourceFile');
+    const grouped = applyGroup ? this._groupHaSentences(items) : this._haSentences;
     if (groupAll && this._currentLanguage) items = items.filter(item => item.language === this._currentLanguage);
     const rows = items.map(item => ({
       id: item.id,
@@ -1512,10 +1551,10 @@ class HASentenceManager extends HTMLElement {
       _allSentences: Array.isArray(item.sentences) ? item.sentences.slice() : [],
     }));
     if (background && !previousError && JSON.stringify(rows) === JSON.stringify(this.sentences) &&
-        JSON.stringify(grouped) === JSON.stringify(this._haSentences) && !this._haSentencesError) return;
+        JSON.stringify(grouped) === JSON.stringify(this._haSentences) && !this._haSentencesError && !this.shadowRoot?.querySelector('.tab-content[style*="visibility"]')) return;
     this.sentences = rows;
     this._haSentences = grouped;
-    if (groupAll) this._haSentencesError = null;
+    if (applyGroup) this._haSentencesError = null;
     preserveDrafts ? this._renderPreservingDrafts() : this.render();
   }
   _integrationMissingHint() {
@@ -1549,17 +1588,19 @@ class HASentenceManager extends HTMLElement {
   async _loadHaSentences() {
     if (!this._hass || this._haSentencesLoading) return;
     const epoch = this._dataEpoch;
+    const groupGeneration = ++this._sentenceGroupGeneration;
+    const sourceAtStart = this._haSentences;
     this._haSentencesLoading = true;
     this._haSentencesError = null;
     this._renderPreservingDrafts();
     try {
       const items = await this._apiList(null);
-      if (this._disconnectPending || epoch !== this._dataEpoch || !this._hass) return;
+      if (this._disconnectPending || epoch !== this._dataEpoch || groupGeneration !== this._sentenceGroupGeneration || !this._hass) return;
       this._apiError = null;
       this._updateSentenceReadAccess();
-      this._haSentences = this._groupHaSentences(items || []);
+      if (this._haSentences === sourceAtStart || !Object.hasOwn(this._haSentences || {}, '_sourceFile')) this._haSentences = this._groupHaSentences(items || []);
     } catch (e) {
-      if (this._disconnectPending || epoch !== this._dataEpoch || !this._hass) return;
+      if (this._disconnectPending || epoch !== this._dataEpoch || groupGeneration !== this._sentenceGroupGeneration || !this._hass) return;
       this._updateSentenceReadAccess(e);
       this._haSentencesError = this._sentenceReadDenied ? this._sentenceReadDeniedMessage() : e?.message || String(e);
       this._apiError = this._haSentencesError;
@@ -2158,7 +2199,7 @@ class HASentenceManager extends HTMLElement {
         }
       }
       if (!current()) return;
-      await this._reloadFromApi();
+      await this._reloadFromApi({ preserveDrafts: true, refreshGroup: true });
       if (!current()) return;
       result.listUnavailable = !!this._apiError;
       const reloaded = await this._apiReload();
@@ -2277,8 +2318,8 @@ class HASentenceManager extends HTMLElement {
     if (draft === this._sentenceDraftSnapshot()) {
       this.clearForm();
       if (this._disconnectPending || epoch !== this._dataEpoch) return;
-      await this._reloadFromApi({ preserveDrafts: true });
     }
+    await this._reloadFromApi({ preserveDrafts: true, refreshGroup: true });
     if (this._disconnectPending || epoch !== this._dataEpoch) return;
     const reloaded = await this._apiReload();
     if (this._disconnectPending || epoch !== this._dataEpoch) return;
@@ -2360,7 +2401,7 @@ class HASentenceManager extends HTMLElement {
       return;
     }
     if (this._disconnectPending || epoch !== this._dataEpoch) return;
-    await this._reloadFromApi();
+    await this._reloadFromApi({ preserveDrafts: true, refreshGroup: true });
     if (this._disconnectPending || epoch !== this._dataEpoch) return;
     const reloaded = await this._apiReload();
     if (this._disconnectPending || epoch !== this._dataEpoch) return;
@@ -2461,7 +2502,8 @@ class HASentenceManager extends HTMLElement {
         <p>${this._lang === 'pl' ? 'Nie udało się wczytać zdań' : 'Could not load sentences'}: ${_esc(this._apiError)}</p>
         <button class="btn" id="retry-sentences-btn">${this._lang === 'pl' ? 'Spróbuj ponownie' : 'Retry'}</button>
       </div>` : ''}
-      <div class="tab-content active">
+      ${this._sentenceAccessPending ? `<div role="status">${this._lang === 'pl' ? 'Sprawdzanie dostępu…' : 'Checking access…'}</div>` : ''}
+      <div class="tab-content active" ${this._sentenceAccessPending ? 'style="visibility: hidden"' : ''}>
         ${this._renderTabContent()}
       </div>
     `;
@@ -2730,7 +2772,7 @@ class HASentenceManager extends HTMLElement {
       }
     }
     if (this._disconnectPending || epoch !== this._dataEpoch) return;
-    await this._reloadFromApi();
+    await this._reloadFromApi({ preserveDrafts: true, refreshGroup: true });
     if (this._disconnectPending || epoch !== this._dataEpoch) return;
     const reloaded = created > 0 ? await this._apiReload() : false;
     if (this._disconnectPending || epoch !== this._dataEpoch) return;
@@ -4509,6 +4551,7 @@ ${_RESPONSIVE_CONTROL_CSS}
   connectedCallback() {
     this._disconnectPending = false;
     this._reportDisposed = false;
+    this.ownerDocument.addEventListener('visibilitychange', this._visibilityHandler);
     const parent = this.parentElement;
     if (this._recoverHuiCardHass && !this._hass && parent?.localName === 'hui-card' && parent.isConnected) {
       const current = parent.hass;
@@ -4526,6 +4569,7 @@ ${_RESPONSIVE_CONTROL_CSS}
 
   disconnectedCallback() {
     this._disconnectPending = true;
+    this.ownerDocument.removeEventListener('visibilitychange', this._visibilityHandler);
     this._tabResizeObserver?.disconnect(); this._tabResizeObserver = null; this._tabContainerWidth = null; this.removeAttribute('data-responsive-tabs-observed');
     // A synchronous DOM move reconnects before this checkpoint; real detaches
     // still invalidate the session, while pending continuations are fenced above.
@@ -4546,6 +4590,8 @@ ${_RESPONSIVE_CONTROL_CSS}
 
   _invalidateSession(keepPublicReads = false) {
     this._dataEpoch++;
+    this._invalidateSentenceReads();
+    this._sentenceAccessPending = false;
     clearInterval(this._sentenceRefreshTimer);
     this._sentenceRefreshTimer = null;
     this._sentenceReadDenied = false;
