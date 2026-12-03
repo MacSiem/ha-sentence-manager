@@ -10,12 +10,31 @@
       "single_instance_allowed": "Dozwolona jest tylko jedna instancja tej integracji."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Dostęp domowników do odczytu",
+        "description": "Wybierz, kto może odczytywać zdania niestandardowe. Tylko administratorzy mogą dodawać, edytować, usuwać i przeładowywać zdania.",
+        "data": {
+          "allow_household_read": "Zezwól wszystkim domownikom na odczyt",
+          "household_read_users": "Konta z dostępem do odczytu przy wyłączonym dostępie ogólnym"
+        },
+        "data_description": {
+          "household_read_users": "Pozostaw listę pustą, aby przy wyłączonym dostępie ogólnym zezwolić na odczyt tylko administratorom."
+        }
+      }
+    }
+  },
   "entity": {
     "button": {
-      "reload": { "name": "Przeładuj zdania" }
+      "reload": {
+        "name": "Przeładuj zdania"
+      }
     },
     "sensor": {
-      "sentence_count": { "name": "Własne wpisy zdań" }
+      "sentence_count": {
+        "name": "Własne wpisy zdań"
+      }
     }
   }
 }

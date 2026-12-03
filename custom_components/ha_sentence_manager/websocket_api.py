@@ -1,7 +1,7 @@
 """WebSocket API for HA Sentence Manager.
 
-Exposes five commands consumed by the bundled Lovelace card — one open
-read command (``list``) and four admin-only mutating commands
+Exposes five commands consumed by the bundled Lovelace card. The read
+command (``list``) follows the entry options, and four commands are admin-only
 (``create``/``update``/``delete``/``reload``):
 
 * ``ha_sentence_manager/list``    – list every persisted sentence (optional language filter)
@@ -18,7 +18,7 @@ stateless and safe to register at integration setup.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import voluptuous as vol
 
@@ -28,12 +28,52 @@ from homeassistant.core import HomeAssistant
 from .const import DOMAIN
 from .storage import SentenceConflictError, SentenceStorage
 
+if TYPE_CHECKING:
+    from homeassistant.config_entries import ConfigEntry
+
 _LOGGER = logging.getLogger(__name__)
+
+
+CONF_ALLOW_HOUSEHOLD_READ = "allow_household_read"
+CONF_HOUSEHOLD_READ_USERS = "household_read_users"
+
+
+def all_household_can_read(entry: ConfigEntry) -> bool:
+    """Return whether all household accounts can read sentence data."""
+    return entry.options.get(CONF_ALLOW_HOUSEHOLD_READ, True) is True
 
 
 def _storage(hass: HomeAssistant) -> SentenceStorage:
     """Return the storage instance registered by ``async_setup_entry``."""
     return hass.data[DOMAIN]["storage"]
+
+
+async def _async_require_read(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection
+) -> None:
+    """Check current HA identity and config-entry options before exposing data."""
+    from homeassistant.config_entries import ConfigEntryState
+    from homeassistant.exceptions import Unauthorized
+
+    if connection.user is None:
+        raise Unauthorized
+    user = await hass.auth.async_get_user(connection.user.id)
+    if user is None or not user.is_active:
+        raise Unauthorized
+
+    for entry in hass.config_entries.async_entries(
+        DOMAIN, include_ignore=False, include_disabled=False
+    ):
+        if entry.state is not ConfigEntryState.LOADED:
+            continue
+        if (
+            user.is_admin
+            or all_household_can_read(entry)
+            or user.id in entry.options.get(CONF_HOUSEHOLD_READ_USERS, [])
+        ):
+            return
+        break
+    raise Unauthorized
 
 
 @websocket_api.websocket_command(
@@ -42,9 +82,6 @@ def _storage(hass: HomeAssistant) -> SentenceStorage:
         vol.Optional("language"): str,
     }
 )
-# Read-only: open to every logged-in user so the card renders for non-admins.
-# Mutations (create/update/delete/reload) stay admin-only — they modify HA
-# conversation config.
 @websocket_api.async_response
 async def _ws_list(
     hass: HomeAssistant,
@@ -52,12 +89,15 @@ async def _ws_list(
     msg: dict[str, Any],
 ) -> None:
     """Return every persisted sentence, optionally filtered by language."""
+    await _async_require_read(hass, connection)
     try:
         items = await _storage(hass).list_all(msg.get("language"))
     except Exception as err:  # noqa: BLE001 — surface as a WS error
+        await _async_require_read(hass, connection)
         _LOGGER.exception("list failed: %s", err)
         connection.send_error(msg["id"], "list_failed", str(err))
         return
+    await _async_require_read(hass, connection)
     connection.send_result(msg["id"], items)
 
 
