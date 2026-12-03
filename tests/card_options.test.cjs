@@ -168,3 +168,29 @@ test('visual editor round-trips options to HA and the live preview without repla
     assert.equal(last.disabled, true);
   } finally { dom.window.close(); }
 });
+
+test('a household card removes revoked sentences and exports, and skips unchanged background renders', async () => {
+  const { dom, card, hass, root } = await fixture({ default_tab: 'export' }, false);
+  try {
+    const item = { id: 'one', language: 'en', intent: 'Example', sentences: ['Private phrase'] };
+    hass.callWS = async () => [item];
+    const refresh = () => card._reloadFromApi({ preserveDrafts: true, background: true });
+    await refresh();
+    const yaml = root.getElementById('yaml-output');
+    assert.match(yaml.value, /Private phrase/);
+    await refresh();
+    assert.equal(root.getElementById('yaml-output'), yaml);
+    hass.callWS = async () => { throw Object.assign(new Error('Denied'), { code: 'unauthorized' }); };
+    await refresh();
+    const notice = root.querySelector('.tab-content [role="status"]');
+    assert.equal(root.getElementById('yaml-output'), null);
+    assert.match(notice.textContent, /restricted access/);
+    assert.doesNotMatch(card.exportAsYaml(), /Private phrase/);
+    await refresh();
+    assert.equal(root.querySelector('.tab-content [role="status"]'), notice);
+    hass.callWS = async () => [{ ...item, sentences: ['Updated phrase'] }];
+    await refresh();
+    assert.match(root.getElementById('yaml-output').value, /Updated phrase/);
+    assert.doesNotMatch(root.getElementById('yaml-output').value, /Private phrase/);
+  } finally { dom.window.close(); }
+});

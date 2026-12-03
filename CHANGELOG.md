@@ -1,5 +1,12 @@
 # Changelog
 
+## 5.3.0
+
+- Configure the visible tabs, the default tab and the help panel in the visual card editor.
+- Let administrators restrict who can view and export managed sentences. Existing dashboards retain household read access by default.
+- Add a sensor for managed entries and an administrator-only reload button.
+- Refresh the open card when saved sentences or household access change, while preserving drafts and keyboard focus.
+
 ## 5.1.1 (2026-11-27)
 
 - Reject a symlinked custom sentences root before accessing managed files.

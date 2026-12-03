@@ -1137,6 +1137,7 @@ class HASentenceManager extends HTMLElement {
     this._sentenceUserId = hass?.user?.id;
     this._sentenceAdmin = hass?.user?.is_admin === true;
     this._hass = hass;
+    this._scheduleSentenceRefresh();
     this._syncSentenceReportState();
     if (!hass) {
       this._destroySentenceReport();
@@ -1180,7 +1181,7 @@ class HASentenceManager extends HTMLElement {
   _renderPreservingDrafts() {
     const active = this.shadowRoot?.activeElement;
     const tabFocus = _rememberTabFocus(this);
-    const fields = Array.from(this.shadowRoot?.querySelectorAll('.tab-content :is(input, textarea, select)[id]') || [])
+    const fields = Array.from(this.shadowRoot?.querySelectorAll('.tab-content :is(input, textarea, select)[id]:not([readonly])') || [])
       .map(field => ({
         id: field.id, value: field.value, checked: field.checked,
         scrollTop: field.scrollTop, scrollLeft: field.scrollLeft,
@@ -1436,7 +1437,42 @@ class HASentenceManager extends HTMLElement {
     try { const result = await this._hass.callWS({ type: 'ha_sentence_manager/reload' }); return result?.ok === true; }
     catch (e) { console.warn('[ha-sentence-manager] reload failed'); return false; }
   }
-  async _reloadFromApi({ preserveDrafts = false } = {}) {
+  _scheduleSentenceRefresh() {
+    if (!this.isConnected || !this._hass || this._sentenceRefreshTimer) return;
+    this._sentenceRefreshTimer = setInterval(() => {
+      if (this.ownerDocument.hidden || this._sentenceReadsPending || this._haSentencesLoading) return;
+      this._reloadFromApi({ preserveDrafts: true, background: true });
+    }, 30000);
+  }
+
+  _updateSentenceReadAccess(error) {
+    if (error?.code === 'unauthorized') {
+      this._sentenceReadDenied = true;
+      this.sentences = [];
+      this._haSentences = null;
+      this._haSentencesError = this._sentenceReadDeniedMessage();
+    } else if (!error) {
+      if (this._sentenceReadDenied) this._haSentencesError = null;
+      this._sentenceReadDenied = false;
+    }
+  }
+
+  _sentenceReadDeniedMessage() {
+    return this._lang === 'pl'
+      ? 'Administrator ograniczył dostęp do zapisanych zdań.'
+      : 'Your administrator has restricted access to saved sentences.';
+  }
+
+  _groupHaSentences(items) {
+    const grouped = { language: this.config.language || null, intents: Object.create(null), lists: Object.create(null) };
+    for (const item of items) {
+      const intent = item.intent || 'Unknown';
+      (grouped.intents[intent] ||= []).push(...(item.sentences || []));
+    }
+    return Object.keys(grouped.intents).length ? grouped : null;
+  }
+
+  async _reloadFromApi({ preserveDrafts = false, background = false } = {}) {
     // Map server entries → card row model. Server returns
     //   {id, language, intent, sentences:[...], slots, response}
     // The card UI works on a single trigger phrase per row; when a server entry
@@ -1445,20 +1481,27 @@ class HASentenceManager extends HTMLElement {
     // so subsequent edits don't silently drop sibling phrases.
     const epoch = this._dataEpoch;
     this._sentenceReadsPending++;
+    const previousError = this._apiError;
+    const groupAll = background && (this.currentTab === 'ha-sentences' || this._haSentences) && !this._haSentences?._sourceFile;
     let items;
     try {
-      items = await this._apiList(this._currentLanguage || null);
+      items = await this._apiList(groupAll ? null : this._currentLanguage || null);
       if (this._disconnectPending || epoch !== this._dataEpoch || !this._hass) return;
       this._sentenceReadsPending--;
       this._apiError = null;
+      this._updateSentenceReadAccess();
     } catch (e) {
       if (this._disconnectPending || epoch !== this._dataEpoch || !this._hass) return;
       this._sentenceReadsPending--;
-      this._apiError = e.message || String(e);
+      this._updateSentenceReadAccess(e);
+      this._apiError = this._sentenceReadDenied ? this._sentenceReadDeniedMessage() : e.message || String(e);
+      if (background && this._apiError === previousError) return;
       preserveDrafts ? this._renderPreservingDrafts() : this.render();
       return;
     }
-    this.sentences = items.map(item => ({
+    const grouped = groupAll ? this._groupHaSentences(items) : this._haSentences;
+    if (groupAll && this._currentLanguage) items = items.filter(item => item.language === this._currentLanguage);
+    const rows = items.map(item => ({
       id: item.id,
       revision: item.revision,
       language: item.language,
@@ -1468,6 +1511,11 @@ class HASentenceManager extends HTMLElement {
       response: item.response || '',
       _allSentences: Array.isArray(item.sentences) ? item.sentences.slice() : [],
     }));
+    if (background && !previousError && JSON.stringify(rows) === JSON.stringify(this.sentences) &&
+        JSON.stringify(grouped) === JSON.stringify(this._haSentences) && !this._haSentencesError) return;
+    this.sentences = rows;
+    this._haSentences = grouped;
+    if (groupAll) this._haSentencesError = null;
     preserveDrafts ? this._renderPreservingDrafts() : this.render();
   }
   _integrationMissingHint() {
@@ -1508,16 +1556,12 @@ class HASentenceManager extends HTMLElement {
       const items = await this._apiList(null);
       if (this._disconnectPending || epoch !== this._dataEpoch || !this._hass) return;
       this._apiError = null;
-      const grouped = { language: this.config.language || null, intents: Object.create(null), lists: Object.create(null) };
-      for (const item of (items || [])) {
-        const key = item.intent || 'Unknown';
-        if (!grouped.intents[key]) grouped.intents[key] = [];
-        for (const s of (item.sentences || [])) grouped.intents[key].push(s);
-      }
-      this._haSentences = Object.keys(grouped.intents).length ? grouped : null;
+      this._updateSentenceReadAccess();
+      this._haSentences = this._groupHaSentences(items || []);
     } catch (e) {
       if (this._disconnectPending || epoch !== this._dataEpoch || !this._hass) return;
-      this._haSentencesError = e && e.message ? e.message : String(e);
+      this._updateSentenceReadAccess(e);
+      this._haSentencesError = this._sentenceReadDenied ? this._sentenceReadDeniedMessage() : e?.message || String(e);
       this._apiError = this._haSentencesError;
       this._haSentences = null;
     }
@@ -2932,6 +2976,7 @@ class HASentenceManager extends HTMLElement {
   }
 
   renderExport() {
+    if (this._sentenceReadDenied) return `<div role="status">${_esc(this._sentenceReadDeniedMessage())}</div>`;
     return `
       <div class="tab-panel ${this.currentTab === 'export' ? 'active' : ''}" data-tab-content="export">
         <div class="export-section">
@@ -4473,6 +4518,7 @@ ${_RESPONSIVE_CONTROL_CSS}
     }
     this._recoverHuiCardHass = false;
     this._connectedUnderHuiCard = parent?.localName === 'hui-card';
+    this._scheduleSentenceRefresh();
     this._syncSentenceReportState();
     this._updateSentenceReportAvailability();
     if (this.shadowRoot?.querySelector('.card')) _bindResponsiveTabs(this);
@@ -4500,6 +4546,9 @@ ${_RESPONSIVE_CONTROL_CSS}
 
   _invalidateSession(keepPublicReads = false) {
     this._dataEpoch++;
+    clearInterval(this._sentenceRefreshTimer);
+    this._sentenceRefreshTimer = null;
+    this._sentenceReadDenied = false;
     if (this._sentenceReadsPending) this._sentencesLoaded = false;
     this._sentenceReadsPending = 0;
     clearTimeout(this._detectTimer);
