@@ -101,14 +101,20 @@ async def _ws_list(
     connection.send_result(msg["id"], items)
 
 
+# Field rules shared by the card's WebSocket command and the create service.
+SENTENCE_CREATE_FIELDS: dict[Any, Any] = {
+    vol.Required("intent"): str,
+    vol.Required("sentences"): [str],
+    vol.Required("language"): str,
+    vol.Optional("slots", default=dict): {str: str},
+    vol.Optional("response", default=""): str,
+}
+
+
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "ha_sentence_manager/create",
-        vol.Required("intent"): str,
-        vol.Required("sentences"): [str],
-        vol.Required("language"): str,
-        vol.Optional("slots", default=dict): {str: str},
-        vol.Optional("response", default=""): str,
+        **SENTENCE_CREATE_FIELDS,
     }
 )
 @websocket_api.require_admin
@@ -127,7 +133,9 @@ async def _ws_create(
         "response": msg.get("response") or "",
     }
     try:
-        sentence_id = await _storage(hass).create(payload)
+        sentence_id = await _storage(hass).create(
+            payload, context=connection.context(msg)
+        )
     except ValueError as err:
         connection.send_error(msg["id"], "invalid_payload", str(err))
         return
@@ -155,7 +163,12 @@ async def _ws_update(
 ) -> None:
     """Patch sentences / slots / response on an existing entry."""
     try:
-        ok = await _storage(hass).update(msg["sentence_id"], msg["patch"], msg["revision"])
+        ok = await _storage(hass).update(
+            msg["sentence_id"],
+            msg["patch"],
+            msg["revision"],
+            context=connection.context(msg),
+        )
     except SentenceConflictError as err:
         connection.send_error(msg["id"], "conflict", str(err))
         return
@@ -182,7 +195,9 @@ async def _ws_delete(
 ) -> None:
     """Delete an entry; the file is removed when it ends up empty."""
     try:
-        ok = await _storage(hass).delete(msg["sentence_id"], msg["revision"])
+        ok = await _storage(hass).delete(
+            msg["sentence_id"], msg["revision"], context=connection.context(msg)
+        )
     except SentenceConflictError as err:
         connection.send_error(msg["id"], "conflict", str(err))
         return

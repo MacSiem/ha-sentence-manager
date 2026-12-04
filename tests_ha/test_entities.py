@@ -7,6 +7,7 @@ from homeassistant.auth.const import GROUP_ID_USER
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import Unauthorized
+from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry, MockUser
 
@@ -25,8 +26,10 @@ async def configured_entities(hass: HomeAssistant, tmp_path):
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     hass.services.async_register("conversation", "reload", reload_service)
-    counter, = hass.states.async_entity_ids("sensor")
-    button, = hass.states.async_entity_ids("button")
+    registry = er.async_get(hass)
+    counter = registry.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_sentence_count")
+    button = registry.async_get_entity_id("button", DOMAIN, f"{entry.entry_id}_reload")
+    assert counter and button
     return entry, counter, button, reload_service
 
 

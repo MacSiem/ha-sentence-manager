@@ -7,6 +7,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
+from .entity import sentence_manager_device_info
 
 
 async def async_setup_entry(
@@ -26,6 +27,7 @@ class SentenceReloadButton(ButtonEntity):
 
     def __init__(self, entry: ConfigEntry) -> None:
         self._attr_unique_id = f"{entry.entry_id}_reload"
+        self._attr_device_info = sentence_manager_device_info(entry)
 
     async def async_press(self) -> None:
         await self.hass.services.async_call(

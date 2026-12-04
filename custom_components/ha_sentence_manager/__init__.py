@@ -12,10 +12,11 @@ import logging
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.helpers.service import async_register_admin_service
+from homeassistant.core import Context, HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN
+from .const import DOMAIN, EVENT_SENTENCES_CHANGED, SIGNAL_SENTENCES_CHANGED
 from .frontend import (
     async_register_card,
     async_register_panel,
@@ -23,6 +24,7 @@ from .frontend import (
     async_unregister_card,
     async_unregister_panel,
 )
+from .services import async_register_services, async_unregister_services
 from .storage import SentenceStorage
 from .websocket_api import async_register_commands
 
@@ -40,7 +42,28 @@ _PLATFORMS = (Platform.BUTTON, Platform.SENSOR)
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up HA Sentence Manager from a config entry."""
     bucket = hass.data.setdefault(DOMAIN, {})
-    bucket["storage"] = SentenceStorage(hass)
+    storage = bucket["storage"] = SentenceStorage(hass)
+
+    @callback
+    def _sentences_changed(
+        action: str, sentence_id: str, context: Context | None
+    ) -> None:
+        """Announce a saved change to automations and to the entities."""
+        parsed = SentenceStorage._parse_id(sentence_id)
+        language, intent = (parsed[0], parsed[1]) if parsed else (None, None)
+        hass.bus.async_fire(
+            EVENT_SENTENCES_CHANGED,
+            {
+                "action": action,
+                "sentence_id": sentence_id,
+                "language": language,
+                "intent": intent,
+            },
+            context=context,
+        )
+        async_dispatcher_send(hass, SIGNAL_SENTENCES_CHANGED, action, dt_util.utcnow())
+
+    storage.on_change = _sentences_changed
 
     if not bucket.get(_WS_REGISTERED):
         async_register_commands(hass)
@@ -53,13 +76,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not bucket.get(_PANEL_REGISTERED):
         bucket[_PANEL_REGISTERED] = await async_register_panel(hass)
 
-    async def _handle_reload(call: ServiceCall) -> None:
-        """Service callback: ask the conversation integration to reload."""
-        await hass.services.async_call(
-            "conversation", "reload", {}, blocking=True, context=call.context
-        )
-
-    async_register_admin_service(hass, DOMAIN, "reload", _handle_reload)
+    async_register_services(hass)
 
     await hass.config_entries.async_forward_entry_setups(entry, _PLATFORMS)
 
@@ -75,9 +92,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """
     if not await hass.config_entries.async_unload_platforms(entry, _PLATFORMS):
         return False
-    hass.services.async_remove(DOMAIN, "reload")
+    async_unregister_services(hass)
     bucket = hass.data.get(DOMAIN, {})
-    bucket.pop("storage", None)
+    storage = bucket.pop("storage", None)
+    if storage is not None:
+        storage.on_change = None
     if bucket.pop(_PANEL_REGISTERED, False):
         async_unregister_panel(hass)
     if bucket.pop(_FRONTEND_REGISTERED, False):

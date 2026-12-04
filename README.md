@@ -14,7 +14,7 @@ Manage Home Assistant Assist custom sentences (intents, slots, responses) from a
 2. **The card is bundled and auto-registered.** The integration serves `ha-sentence-manager.js`, registers one Lovelace resource in storage mode and an administrator-only sidebar panel. YAML mode uses Home Assistant's frontend fallback.
 3. **Stable ids without polluting the schema.** Each entry gets an opaque id tracked in a sidecar `.ha_sentence_manager_<intent>.meta.yaml` file. Keep the YAML and sidecar together in backups. Fingerprints retain IDs for unchanged rows after manual reordering; missing sidecars receive new IDs. Before/after metadata snapshots recover the matching IDs if a write stops before or after the main YAML replacement. The main YAML contains only Home Assistant sentence definitions. Treat IDs as opaque; new IDs also support intent names containing colons, while existing IDs remain valid.
 4. **Auto-reload.** After a successful create/update/delete, the card requests `conversation.reload` without a HA restart. A completed reload request does not verify that Assist recognizes every sentence; use the Test tab to check a phrase.
-5. **Read is open, write is admin-only.** The `ha_sentence_manager/list` WebSocket command has no admin requirement, so the card renders and is browsable for every logged-in user. `create` / `update` / `delete` / `reload` are decorated with `@websocket_api.require_admin` because they change HA's conversation configuration on disk.
+5. **Reading follows the access option, writing is admin-only.** By default every household account can browse the saved sentences; an administrator can restrict reading to selected accounts (see [Quick start](#quick-start)). `create` / `update` / `delete` / `reload` and the integration services require an administrator because they change HA's conversation configuration on disk.
 6. **Concurrent edits are checked.** The card sends the YAML file revision with update/delete requests. If the file changed after you opened the card, the server rejects the stale request so you can reload and review the newer text. Writes use a temporary file and atomic replace, keeping the previous YAML intact if serialization fails.
 
 ### What is automatic vs. manual
@@ -22,7 +22,7 @@ Manage Home Assistant Assist custom sentences (intents, slots, responses) from a
 | Automatic | Manual |
 |---|---|
 | Card JS registration (one owned resource in storage mode) | Adding the integration once (Settings → Devices & services) |
-| Browsing/searching sentences — open to every logged-in user | Creating, editing, and deleting sentences — admin accounts only |
+| Browsing/searching sentences — household accounts by default, restrictable by an administrator | Creating, editing, and deleting sentences — admin accounts only |
 | Card requests `conversation.reload` after a successful create/update/delete | Calling `ha_sentence_manager.reload` manually (e.g. after hand-editing a YAML file) |
 | Stable per-entry ids via sidecar `.meta.yaml` files | Testing a phrase against `conversation/process` in the Test tab |
 
@@ -42,11 +42,11 @@ The configuration editor follows Home Assistant’s UI language. Its Language fi
 |---|---|
 | ![Sentences tab, light theme](docs/screenshots/card-sentences-light-5.1.0.png) | ![Sentences tab, dark theme](docs/screenshots/card-sentences-dark-5.1.0.png) |
 
-*Version 5.1.0 with synthetic demonstration phrases in the bundled screenshot fixture. The card follows the Home Assistant theme.*
+*Sentences tab, captured on version 5.1.0 with synthetic demonstration phrases. Since 5.1.1, intent headings also show a readable label, for example “Light: set (HassLightSet)”. The card follows the Home Assistant theme.*
 
 ![Partial import with a failed row and a results report](docs/screenshots/card-partial-import-5.1.0.png)
 
-*Two of three synthetic entries saved; the failed row stays visible for review and retry. These screenshots do not contain household data.*
+*Import/Export tab, captured on version 5.1.0: two of three synthetic entries saved; the failed row stays visible for review and retry. These screenshots do not contain household data.*
 
 ## Installation
 
@@ -63,7 +63,7 @@ If you previously installed v4 as a Lovelace plugin, the integration preserves t
 
 Home Assistant 2025.2 or later is required. Back up `custom_sentences/`, including dot-prefixed metadata files, then update the integration through HACS and restart Home Assistant to load the new Python modules. Existing sentence definitions and legacy IDs are retained. Refresh the browser after restart; the owned resource uses a versioned URL. Existing external card resources are preserved and must be migrated explicitly if they still point to an older card.
 
-To roll back to 5.1.0, install that version through HACS, then stop Home Assistant before changing files. Preserve the current `custom_sentences/` directory as a separate backup, including each sentence YAML and its matching dot-prefixed `.ha_sentence_manager_*.meta.yaml` sidecar. Restore the matching pre-upgrade YAML and sidecars together if reverting data is necessary, then start Home Assistant. Refresh the browser and verify the resource and your sentences. Restoring the earlier backup also reverts later sentence edits; keep the current backup for recovery.
+To roll back to 5.1.1, install that version through HACS, then stop Home Assistant before changing files. Preserve the current `custom_sentences/` directory as a separate backup, including each sentence YAML and its matching dot-prefixed `.ha_sentence_manager_*.meta.yaml` sidecar. Restore the matching pre-upgrade YAML and sidecars together if reverting data is necessary, then start Home Assistant. Refresh the browser and verify the resource and your sentences. Restoring the earlier backup also reverts later sentence edits; keep the current backup for recovery.
 
 Keep `<config>/custom_sentences/` as a real directory inside the Home Assistant configuration. If the current directory is a symbolic link, back up its target and move the sentences and dot-prefixed metadata into a real directory before upgrading.
 
@@ -79,7 +79,7 @@ The visual card editor can select and order the tabs, choose the default tab, an
 
 The list searches phrases, intent names and responses. A failed read shows an error with Retry rather than an empty list. Household users can view and export saved sentences by default. Under **Settings → Devices & services → HA Sentence Manager → Configure**, an administrator can restrict access to selected household accounts or leave the selection empty for administrator-only access. The card updates after the access changes. Creating, editing, deleting, importing and reloading saved sentences require an administrator.
 
-The **Managed sentence entries** sensor counts saved entries. An entry can contain multiple phrases. The sensor is unavailable while reading fails or household access is restricted. The **Reload sentences** button reloads Assist sentences on demand and requires an administrator.
+The **Managed sentence entries** sensor counts saved entries. An entry can contain multiple phrases. The sensor is unavailable while reading fails or household access is restricted. The **Last sentence change** sensor shows when an entry was last created, changed or deleted through the card, the services or the WebSocket API (hand edits of the YAML files are not tracked); it follows the same access rule. The **Reload sentences** button reloads Assist sentences on demand and requires an administrator. All three belong to the **HA Sentence Manager** device.
 
 ## Card tabs
 
@@ -94,13 +94,92 @@ The **Managed sentence entries** sensor counts saved entries. An entry can conta
 
 Import/Export uses the card's `custom_sentences` list format, not an arbitrary Home Assistant configuration file. Exported phrases, responses and slot values preserve quotes and colons when pasted back into Import. The HA Sentences tab separately reads the integration's persisted Assist definitions.
 
-## Services
+## Services, entities and events
 
-This integration exposes no entities. It registers one service:
+All services are administrator-only when a user calls them; automations and scripts may call them. They use the same storage and validation as the card. After a successful create, update or delete they reload Assist sentences unless you set `reload: false`.
 
 | Service | Description |
 |---|---|
-| `ha_sentence_manager.reload` | Asks the `conversation` integration to reload custom sentence YAML files. The card requests it after successful mutations. Direct WebSocket scripts must explicitly call reload when finished, as must users editing YAML by hand. |
+| `ha_sentence_manager.create_sentence` | Saves a new entry from `language`, `intent`, `sentences` and optional `slots` and `response`. Returns `{id}` when called with `response_variable`. |
+| `ha_sentence_manager.update_sentence` | Replaces `sentences`, `slots` and/or `response` of `sentence_id`. The language and intent stay the same. Optional `revision` (from `list_sentences`) rejects the change if the file changed since that read. |
+| `ha_sentence_manager.delete_sentence` | Deletes `sentence_id`; optional `revision` as above. |
+| `ha_sentence_manager.list_sentences` | Returns `{sentences: [...]}` with `id`, `language`, `intent`, `sentences`, `slots`, `response` and `revision` for each entry; optional `language` filter. Response only. |
+| `ha_sentence_manager.reload` | Asks the `conversation` integration to reload custom sentence YAML files, for example after hand-editing a file or after several changes with `reload: false`. |
+
+Slot values are text; quote numbers in YAML (`level: "50"`).
+
+| Entity (default English ID) | Description |
+|---|---|
+| `sensor.ha_sentence_manager_managed_sentence_entries` | Number of saved entries. |
+| `sensor.ha_sentence_manager_last_sentence_change` | Time of the last saved create, update or delete. |
+| `button.ha_sentence_manager_reload_sentences` | Reloads Assist sentences (administrators only). |
+
+Your entity IDs can differ; check them under **Settings → Devices & services → HA Sentence Manager**.
+
+Every saved change fires the `ha_sentence_manager_changed` event with `action` (`create`, `update` or `delete`), `sentence_id`, `language` and `intent`. The event context carries the user who made the change. Phrases, slots and responses are not included.
+
+## Automations
+
+Notify when someone changes the custom sentences:
+
+```yaml
+automation:
+  - alias: "Custom sentences changed"
+    triggers:
+      - trigger: event
+        event_type: ha_sentence_manager_changed
+    actions:
+      - action: persistent_notification.create
+        data:
+          title: "Custom sentences changed"
+          message: >-
+            {{ trigger.event.data.action }}: {{ trigger.event.data.intent }}
+            ({{ trigger.event.data.language }})
+```
+
+Add a phrase from a script and keep its ID:
+
+```yaml
+script:
+  add_movie_time_sentence:
+    alias: "Add the movie time sentence"
+    sequence:
+      - action: ha_sentence_manager.create_sentence
+        data:
+          language: en
+          intent: HassTurnOn
+          sentences:
+            - "[it's] movie time"
+          slots:
+            name: "Living Room Lamp"
+        response_variable: created
+      - action: persistent_notification.create
+        data:
+          message: "Saved sentence {{ created.id }}"
+```
+
+Remove every saved `HassTurnOn` entry in English, then reload once:
+
+```yaml
+script:
+  remove_turn_on_sentences:
+    alias: "Remove saved turn-on sentences"
+    sequence:
+      - action: ha_sentence_manager.list_sentences
+        data:
+          language: en
+        response_variable: saved
+      - repeat:
+          for_each: >-
+            {{ saved.sentences | selectattr('intent', 'eq', 'HassTurnOn')
+               | map(attribute='id') | list }}
+          sequence:
+            - action: ha_sentence_manager.delete_sentence
+              data:
+                sentence_id: "{{ repeat.item }}"
+                reload: false
+      - action: ha_sentence_manager.reload
+```
 
 ## WebSocket API
 
@@ -108,7 +187,7 @@ Consumed by the bundled card; useful if you're scripting against it directly.
 
 | Command | Access | Description |
 |---|---|---|
-| `ha_sentence_manager/list` | Any logged-in user | Returns every persisted sentence, each `{id, language, intent, sentences, slots, response}`. Includes a `revision` digest; optional `language` filter. |
+| `ha_sentence_manager/list` | Administrators and accounts allowed by the read-access option | Returns every persisted sentence, each `{id, language, intent, sentences, slots, response}`. Includes a `revision` digest; optional `language` filter. |
 | `ha_sentence_manager/create` | Admin | Creates an entry from `{language, intent, sentences, slots, response}`, returns `{id}`. |
 | `ha_sentence_manager/update` | Admin | Patches `sentences` / `slots` / `response` on `sentence_id` via `patch`, with the last-read `revision`; returns `{ok}`. |
 | `ha_sentence_manager/delete` | Admin | Removes `sentence_id` using the last-read `revision` (and its file, if it was the last entry); returns `{ok}`. |
@@ -143,7 +222,7 @@ with a sidecar `.ha_sentence_manager_HassLightSet.meta.yaml` holding the matchin
 ## FAQ
 
 **Can non-admin users see this card?**
-Yes. `ha_sentence_manager/list` has no admin requirement, so any logged-in Home Assistant user can browse and search sentences. The `create`, `update`, `delete`, and `reload` WebSocket commands are admin-only — a non-admin who tries to save an edit gets a permission error from Home Assistant. The card hides privileged editor, import and delete controls for non-admins. Home Assistant independently enforces permissions on every mutation request. A role or account change clears the old draft and invalidates pending reads; ordinary language changes preserve drafts, slots, focus and selection.
+Yes, by default. Household accounts can browse and search saved sentences unless an administrator restricts reading under **Settings → Devices & services → HA Sentence Manager → Configure**; restricted accounts see a notice instead of the list. The `create`, `update`, `delete`, and `reload` WebSocket commands are admin-only — a non-admin who tries to save an edit gets a permission error from Home Assistant. The card hides privileged editor, import and delete controls for non-admins. Home Assistant independently enforces permissions on every mutation request. A role or account change clears the old draft and invalidates pending reads; ordinary language changes preserve drafts, slots, focus and selection.
 
 **Where are my sentences stored?**
 As plain YAML under `<config>/custom_sentences/<language>/`, one file per `(language, intent)` pair — the same location Home Assistant's own Assist reads. They're included in any standard HA config backup.

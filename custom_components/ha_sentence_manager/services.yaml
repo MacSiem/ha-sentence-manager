@@ -1,7 +1,82 @@
 reload:
-  name: Reload sentences
-  description: >-
-    Tell the conversation integration to reload custom sentence YAML files.
-    The integration calls this automatically after every create / update /
-    delete; this service is exposed so it can also be triggered manually
-    (for example after editing a YAML file by hand).
+
+create_sentence:
+  fields:
+    language:
+      required: true
+      example: "en"
+      selector:
+        language:
+    intent:
+      required: true
+      example: "HassTurnOn"
+      selector:
+        text:
+    sentences:
+      required: true
+      example: '["turn on the [living room] lamp"]'
+      selector:
+        text:
+          multiple: true
+    slots:
+      example: '{"name": "Living room lamp"}'
+      selector:
+        object:
+    response:
+      example: "The lamp is on"
+      selector:
+        text:
+    reload:
+      default: true
+      selector:
+        boolean:
+
+update_sentence:
+  fields:
+    sentence_id:
+      required: true
+      example: "en:HassTurnOn:v2_1a2b3c4d"
+      selector:
+        text:
+    sentences:
+      example: '["turn on the [living room] lamp", "lamp on"]'
+      selector:
+        text:
+          multiple: true
+    slots:
+      example: '{"name": "Living room lamp"}'
+      selector:
+        object:
+    response:
+      example: "Done"
+      selector:
+        text:
+    revision:
+      selector:
+        text:
+    reload:
+      default: true
+      selector:
+        boolean:
+
+delete_sentence:
+  fields:
+    sentence_id:
+      required: true
+      example: "en:HassTurnOn:v2_1a2b3c4d"
+      selector:
+        text:
+    revision:
+      selector:
+        text:
+    reload:
+      default: true
+      selector:
+        boolean:
+
+list_sentences:
+  fields:
+    language:
+      example: "en"
+      selector:
+        language:

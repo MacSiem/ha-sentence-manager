@@ -1,4 +1,4 @@
-/* HA Tools split — ha-sentence-manager v5.1.1 (candidate 2026-11-27) — uses ha_sentence_manager integration via WS API */
+/* HA Tools split — ha-sentence-manager v5.3.0 — uses ha_sentence_manager integration via WS API */
 (function() {
 'use strict';
 
@@ -957,11 +957,11 @@ function _bindResponsiveTabs(card, restoreFocus = null) {
 const _RESPONSIVE_CONTROL_CSS = `
 /* Host width, including Sections/sidebar placement, determines navigation. */
 :host { container-type:inline-size;container-name:ha-tools-card;min-width:0; }
-.card { min-width:0;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere; }
+.card { min-width:0;max-width:100%;box-sizing:border-box;overflow-wrap:break-word; }
 button,summary,a[href],input:not([type=checkbox]):not([type=radio]),select,textarea {
   box-sizing:border-box;min-height:44px !important;min-width:44px !important;max-width:100%;
 }
-button,summary,a[href] { white-space:normal;overflow-wrap:anywhere; }
+button,summary,a[href] { white-space:normal;overflow-wrap:break-word; }
 a[href] { display:inline-flex;align-items:center; }
 input:not([type=checkbox]):not([type=radio]),select,textarea { min-width:44px !important; }
 button:focus-visible,summary:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible {
@@ -975,6 +975,12 @@ button:focus-visible,summary:focus-visible,a:focus-visible,input:focus-visible,s
 .tabs[hidden],.ht-tab-picker[hidden],[data-sentence-private][hidden] { display:none !important; }
 .donate-section[data-source="own-card"] a { min-height:44px;min-width:44px; }
 .intro-banner,.tip-banner { padding-right:64px !important; }
+/* Narrow cards: pills keep one line; identifiers and code may break anywhere. */
+.badge,.status-badge,.count-badge,.header-badge,.tag,.chip { white-space:nowrap;flex:0 0 auto; }
+.slot-badge { display:inline-block;white-space:nowrap;flex:0 0 auto;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:middle; }
+.intent-header { flex-wrap:wrap;gap:4px 8px; }
+.intent-name { flex:1 1 12ch;min-width:0;overflow-wrap:anywhere; }
+.sentence-trigger,.intent-group code,.sentence-item code { overflow-wrap:anywhere; }
 @container ha-tools-card (width < 280px) {
   .tabs { display:none !important; }
   .ht-tab-picker:not([hidden]) { display:flex;flex-direction:column; }
@@ -1067,6 +1073,8 @@ class HASentenceManager extends HTMLElement {
     this._renderScheduled = false;
     this._firstHassRender = false;
     this._disconnectPending = false;
+    // Intent sections the user collapsed on the HA Sentences tab.
+    this._collapsedIntents = new Set();
     // --- Pagination ---
     this._currentPage = {};
     this._pageSize = 15;
@@ -1120,17 +1128,11 @@ class HASentenceManager extends HTMLElement {
   set hass(hass) {
     if (hass) this._reportDisposed = false;
     const previousLanguage = this._lang;
-    try {
-      var _bg = (getComputedStyle(this).getPropertyValue('--card-background-color') || getComputedStyle(this).getPropertyValue('--primary-background-color') || '').trim();
-      var _d = false;
-      if (_bg) {
-        var _h, _r, _g, _b, _m;
-        if (_bg.charAt(0) === '#') { _h = _bg.slice(1); if (_h.length === 3) _h = _h.replace(/(.)/g, '$1$1'); _r = parseInt(_h.slice(0,2),16); _g = parseInt(_h.slice(2,4),16); _b = parseInt(_h.slice(4,6),16); }
-        else { _m = _bg.match(/[\d.]+/g); if (_m) { _r = +_m[0]; _g = +_m[1]; _b = +_m[2]; } }
-        if (_r != null) _d = (0.2126*_r + 0.7152*_g + 0.0722*_b) / 255 < 0.5;
-      } else if (hass && hass.themes) { _d = !!hass.themes.darkMode; }
-      this.classList.toggle('bento-dark', _d);
-    } catch (e) {}
+    // Theme luminance reads computed CSS. Only a new HA themes object or a
+    // changed selected theme (or a new connection, see connectedCallback) can
+    // change it; ordinary state pushes must not force style reads.
+    if (!this._themeApplied || this._hass?.themes !== hass?.themes
+        || this._hass?.selectedTheme !== hass?.selectedTheme) this._applyTheme(hass);
 
     if (hass?.language) this._lang = hass.language.startsWith('pl') ? 'pl' : 'en';    const prevHass = this._hass;
     const permissionsChanged = this._sentenceAdmin !== (hass?.user?.is_admin === true);
@@ -1170,6 +1172,22 @@ class HASentenceManager extends HTMLElement {
     // Only re-render on hass update if entities actually changed
     // Sentence Manager has no entity dependencies — skip re-render on hass updates
     // Re-rendering is handled explicitly by user actions (tab switch, save, etc.)
+  }
+
+  _applyTheme(hass) {
+    this._themeApplied = this.isConnected;
+    try {
+      const style = this.isConnected ? getComputedStyle(this) : null;
+      var _bg = style ? (style.getPropertyValue('--card-background-color') || style.getPropertyValue('--primary-background-color') || '').trim() : '';
+      var _d = false;
+      if (_bg) {
+        var _h, _r, _g, _b, _m;
+        if (_bg.charAt(0) === '#') { _h = _bg.slice(1); if (_h.length === 3) _h = _h.replace(/(.)/g, '$1$1'); _r = parseInt(_h.slice(0,2),16); _g = parseInt(_h.slice(2,4),16); _b = parseInt(_h.slice(4,6),16); }
+        else { _m = _bg.match(/[\d.]+/g); if (_m) { _r = +_m[0]; _g = +_m[1]; _b = +_m[2]; } }
+        if (_r != null) _d = (0.2126*_r + 0.7152*_g + 0.0722*_b) / 255 < 0.5;
+      } else if (hass && hass.themes) { _d = !!hass.themes.darkMode; }
+      this.classList.toggle('bento-dark', _d);
+    } catch (e) {}
   }
 
   _scheduleInitialSentenceDetection() {
@@ -2549,9 +2567,11 @@ class HASentenceManager extends HTMLElement {
     const haData = this._haSentences;
 
     let contentHtml = '';
-    if (this._haSentencesLoading) {
+    // Stale-while-revalidate: keep showing loaded sentences during a refresh.
+    const hasHaData = !!(haData && haData.intents && Object.keys(haData.intents).length > 0);
+    if (this._haSentencesLoading && !hasHaData) {
       contentHtml = `<div class="loading-spinner"><div class="spinner"></div> ${this._lang === 'pl' ? 'Wczytywanie custom sentences z HA...' : 'Loading custom sentences from HA...'}</div>`;
-    } else if (haData && haData.intents && Object.keys(haData.intents).length > 0) {
+    } else if (hasHaData) {
       const intents = Object.entries(haData.intents);
       const totalSentences = intents.reduce((sum, [, arr]) => sum + arr.length, 0);
       const lists = haData.lists ? Object.entries(haData.lists) : [];
@@ -2608,12 +2628,12 @@ class HASentenceManager extends HTMLElement {
               </h3>
               ${catIntents.map(([name, sentences]) => `
                 <div class="intent-group">
-                  <button type="button" class="intent-header" aria-expanded="true" style="cursor:pointer;width:100%;text-align:start;" data-toggle-intent="${_esc(name)}">
+                  <button type="button" class="intent-header" aria-expanded="${!this._collapsedIntents.has(name)}" style="cursor:pointer;width:100%;text-align:start;" data-toggle-intent="${_esc(name)}">
                     <span class="intent-name">${_esc(_friendlyIntent(name, this._lang))}</span>
                     <span class="badge badge-info">${sentences.length} ${this._lang === 'pl' ? 'zdań' : 'sentences'}</span>
-                    <span class="toggle-arrow" style="margin-left:auto;font-size:12px;color:var(--bento-text-muted);">\u25BC</span>
+                    <span class="toggle-arrow" style="margin-left:auto;font-size:12px;color:var(--bento-text-muted);">${this._collapsedIntents.has(name) ? '\u25B6' : '\u25BC'}</span>
                   </button>
-                  <div class="intent-sentences" data-intent-body="${_esc(name)}">
+                  <div class="intent-sentences" data-intent-body="${_esc(name)}"${this._collapsedIntents.has(name) ? ' style="display:none"' : ''}>
                     ${sentences.map(s => `<div class="ha-sentence-item"><code>${this._escapeHtml(s)}</code></div>`).join('')}
                   </div>
                 </div>
@@ -2633,8 +2653,8 @@ class HASentenceManager extends HTMLElement {
                   </div>
                   <div class="slot-values">
                     ${values.map(v => {
-                      if (v.value) return `<span class="slot-badge">${_esc(v.value)}</span>`;
-                      return `<span class="slot-badge">${_esc(v.in)} \u2192 ${_esc(v.out || '')}</span>`;
+                      if (v.value) return `<span class="slot-badge" title="${_esc(v.value)}">${_esc(v.value)}</span>`;
+                      return `<span class="slot-badge" title="${_esc(v.in)} \u2192 ${_esc(v.out || '')}">${_esc(v.in)} \u2192 ${_esc(v.out || '')}</span>`;
                     }).join(' ')}
                   </div>
                 </div>
@@ -3208,6 +3228,9 @@ class HASentenceManager extends HTMLElement {
         if (body) {
           const isHidden = body.style.display === 'none';
           body.style.display = isHidden ? '' : 'none';
+          // Remember the choice so a background refresh keeps the section state.
+          if (isHidden) this._collapsedIntents.delete(intentName);
+          else this._collapsedIntents.add(intentName);
           header.setAttribute('aria-expanded', String(isHidden));
           if (arrow) arrow.textContent = isHidden ? '\u25BC' : '\u25B6';
         }
@@ -3258,7 +3281,7 @@ class HASentenceManager extends HTMLElement {
             <div class="match-trigger">Pattern: ${this.highlightSlots(_esc(r.sentence))}</div>
             ${Object.keys(r.slots).length > 0 ? `
               <div class="match-slots">
-                Extracted: ${Object.entries(r.slots).map(([k, v]) => `<span class="slot-badge">${_esc(k)}=${_esc(v)}</span>`).join(' ')}
+                Extracted: ${Object.entries(r.slots).map(([k, v]) => `<span class="slot-badge" title="${_esc(k)}=${_esc(v)}">${_esc(k)}=${_esc(v)}</span>`).join(' ')}
               </div>
             ` : ''}
             ${r.response ? `<div class="match-response">Response: ${_esc(r.response)}</div>` : ''}
@@ -3904,7 +3927,7 @@ canvas {
         .sentence-content {
           flex: 1 1 220px;
           min-width: 0;
-          overflow-wrap: anywhere;
+          overflow-wrap: break-word;
         }
 
         .sentence-trigger {
@@ -4374,7 +4397,7 @@ canvas, .canvas-container canvas { width: 100%; height: 200px; border: 1px solid
 .sentence-read-error {
   margin-bottom: 16px; padding: 12px;
   border: 1px solid var(--bento-error); border-radius: var(--bento-radius-sm);
-  color: var(--bento-error); overflow-wrap: anywhere;
+  color: var(--bento-error); overflow-wrap: break-word;
 }
 
 /* Tips banner */
@@ -4554,6 +4577,7 @@ ${_RESPONSIVE_CONTROL_CSS}
   connectedCallback() {
     this._disconnectPending = false;
     this._reportDisposed = false;
+    if (this._hass) this._applyTheme(this._hass);
     this.ownerDocument.addEventListener('visibilitychange', this._visibilityHandler);
     const parent = this.parentElement;
     if (this._recoverHuiCardHass && !this._hass && parent?.localName === 'hui-card' && parent.isConnected) {
@@ -4767,7 +4791,8 @@ class HASentenceManagerEditor extends HTMLElement {
   }
 
   connectedCallback() {
-    this._render();
+    // Moving the editor in the DOM must not rebuild it (focus and typing stay).
+    if (!this.querySelector('#tabs')) this._render();
   }
 
   _render() {
@@ -4848,4 +4873,4 @@ if (!customElements.get('ha-sentence-manager-editor')) { customElements.define('
 })();
 
 window.customCards = window.customCards || [];
-window.customCards.push({ type: 'ha-sentence-manager', name: 'Sentence Manager', description: 'Manage voice assistant sentences and intents', preview: false });
+if (!window.customCards.some(c => c && c.type === 'ha-sentence-manager')) window.customCards.push({ type: 'ha-sentence-manager', name: 'Sentence Manager', description: 'Manage voice assistant sentences and intents', preview: false });

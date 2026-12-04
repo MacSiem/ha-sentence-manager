@@ -34,7 +34,115 @@
     "sensor": {
       "sentence_count": {
         "name": "Managed sentence entries"
+      },
+      "last_change": {
+        "name": "Last sentence change"
       }
+    }
+  },
+  "services": {
+    "reload": {
+      "name": "Reload sentences",
+      "description": "Asks the conversation integration to reload custom sentence files, for example after editing a YAML file by hand. Administrators only."
+    },
+    "create_sentence": {
+      "name": "Create sentence",
+      "description": "Saves a new custom sentence entry in the same files the card uses and returns its ID. Administrators only.",
+      "fields": {
+        "language": {
+          "name": "Language",
+          "description": "Assist language of the sentence, for example en or pl."
+        },
+        "intent": {
+          "name": "Intent",
+          "description": "Intent the sentences trigger, for example HassTurnOn or your own intent name."
+        },
+        "sentences": {
+          "name": "Sentences",
+          "description": "One or more sentence templates. Use [a|b] for alternatives and {slot} for slots."
+        },
+        "slots": {
+          "name": "Slots",
+          "description": "Fixed slot values as text, for example name: Living room lamp."
+        },
+        "response": {
+          "name": "Response",
+          "description": "Optional spoken response."
+        },
+        "reload": {
+          "name": "Reload Assist",
+          "description": "Reload Assist sentences after saving. Turn off when you change several entries in a row and reload once at the end."
+        }
+      }
+    },
+    "update_sentence": {
+      "name": "Update sentence",
+      "description": "Changes the sentences, slots or response of a saved entry. The language and intent stay the same. Administrators only.",
+      "fields": {
+        "sentence_id": {
+          "name": "Sentence ID",
+          "description": "ID returned by Create sentence or List sentences."
+        },
+        "sentences": {
+          "name": "Sentences",
+          "description": "New list of sentence templates. Replaces the existing list."
+        },
+        "slots": {
+          "name": "Slots",
+          "description": "New fixed slot values. Replaces the existing slots."
+        },
+        "response": {
+          "name": "Response",
+          "description": "New spoken response. Leave empty to remove it."
+        },
+        "revision": {
+          "name": "Revision",
+          "description": "Optional revision from List sentences. When set, the change is rejected if the file changed since that read."
+        },
+        "reload": {
+          "name": "Reload Assist",
+          "description": "Reload Assist sentences after saving."
+        }
+      }
+    },
+    "delete_sentence": {
+      "name": "Delete sentence",
+      "description": "Deletes a saved entry. Administrators only.",
+      "fields": {
+        "sentence_id": {
+          "name": "Sentence ID",
+          "description": "ID returned by Create sentence or List sentences."
+        },
+        "revision": {
+          "name": "Revision",
+          "description": "Optional revision from List sentences. When set, the deletion is rejected if the file changed since that read."
+        },
+        "reload": {
+          "name": "Reload Assist",
+          "description": "Reload Assist sentences after deleting."
+        }
+      }
+    },
+    "list_sentences": {
+      "name": "List sentences",
+      "description": "Returns the saved entries with their IDs and revisions as a response. Administrators only.",
+      "fields": {
+        "language": {
+          "name": "Language",
+          "description": "Only return entries of this language."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "sentence_not_found": {
+      "message": "No saved sentence entry with ID {sentence_id} was found."
+    },
+    "invalid_sentence": {
+      "message": "The sentence entry is not valid: {error}"
+    },
+    "sentence_conflict": {
+      "message": "The sentence file changed since it was read. List the sentences again and retry."
     }
   }
 }

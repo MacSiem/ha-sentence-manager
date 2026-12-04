@@ -1,11 +1,17 @@
 # Changelog
 
-## 5.3.0
+## 5.3.0 (Unreleased)
 
 - Configure the visible tabs, the default tab and the help panel in the visual card editor.
 - Let administrators restrict who can view and export managed sentences. Existing dashboards retain household read access by default.
-- Add a sensor for managed entries and an administrator-only reload button.
+- Add a sensor for managed entries, a sensor with the time of the last change and an administrator-only reload button, grouped under one HA Sentence Manager device.
+- Create, update, delete and list saved sentences from automations and scripts with new administrator-only services.
+- Fire the `ha_sentence_manager_changed` event after every saved change, for use as an automation trigger.
+- Show service names, fields and errors in English and Polish.
 - Refresh the open card when saved sentences or household access change, while preserving drafts and keyboard focus.
+- Keep the loaded HA sentences and collapsed intent sections in place while the list refreshes.
+- Follow theme changes without re-reading styles on every Home Assistant update.
+- Wrap long text between words in narrow cards and keep count badges on one line.
 
 ## 5.1.1 (2026-11-27)
 

@@ -1,0 +1,232 @@
+"""Administrator-only Home Assistant services for managed sentences.
+
+The services call the same :class:`SentenceStorage` methods, with the same
+field rules, as the card's WebSocket commands. Every successful change fires
+``ha_sentence_manager_changed`` (see :mod:`const`) and, unless ``reload`` is
+false, asks the conversation integration to reload the sentence files.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import voluptuous as vol
+
+from homeassistant.core import (
+    HomeAssistant,
+    ServiceCall,
+    ServiceResponse,
+    SupportsResponse,
+)
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceValidationError,
+    Unauthorized,
+    UnknownUser,
+)
+import homeassistant.helpers.config_validation as cv
+
+from .const import (
+    DOMAIN,
+    SERVICE_CREATE,
+    SERVICE_DELETE,
+    SERVICE_LIST,
+    SERVICE_RELOAD,
+    SERVICE_UPDATE,
+)
+from .storage import SentenceConflictError, SentenceStorage
+from .websocket_api import SENTENCE_CREATE_FIELDS
+
+ATTR_RELOAD = "reload"
+ATTR_SENTENCE_ID = "sentence_id"
+ATTR_REVISION = "revision"
+ATTR_LANGUAGE = "language"
+
+SERVICES = (SERVICE_RELOAD, SERVICE_CREATE, SERVICE_UPDATE, SERVICE_DELETE, SERVICE_LIST)
+
+_RELOAD_FIELD = {vol.Optional(ATTR_RELOAD, default=True): cv.boolean}
+
+CREATE_SCHEMA = vol.Schema({**SENTENCE_CREATE_FIELDS, **_RELOAD_FIELD})
+UPDATE_SCHEMA = vol.All(
+    vol.Schema(
+        {
+            vol.Required(ATTR_SENTENCE_ID): str,
+            # Same value types as the card's create command; update keeps the
+            # language and intent encoded in the sentence ID.
+            vol.Optional("sentences"): [str],
+            vol.Optional("slots"): {str: str},
+            vol.Optional("response"): str,
+            vol.Optional(ATTR_REVISION): str,
+            **_RELOAD_FIELD,
+        }
+    ),
+    cv.has_at_least_one_key("sentences", "slots", "response"),
+)
+DELETE_SCHEMA = vol.Schema(
+    {
+        vol.Required(ATTR_SENTENCE_ID): str,
+        vol.Optional(ATTR_REVISION): str,
+        **_RELOAD_FIELD,
+    }
+)
+LIST_SCHEMA = vol.Schema({vol.Optional(ATTR_LANGUAGE): str})
+
+
+def _storage(hass: HomeAssistant) -> SentenceStorage:
+    return hass.data[DOMAIN]["storage"]
+
+
+async def _async_require_admin(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Match Home Assistant's admin-service rule, including response services.
+
+    Calls without a user (automations, scripts) are allowed, as for
+    ``async_register_admin_service``; 2025.2 cannot register response
+    services through that helper.
+    """
+    if not call.context.user_id:
+        return
+    user = await hass.auth.async_get_user(call.context.user_id)
+    if user is None:
+        raise UnknownUser(context=call.context)
+    if not user.is_admin:
+        raise Unauthorized(context=call.context)
+
+
+def _not_found(sentence_id: str) -> ServiceValidationError:
+    return ServiceValidationError(
+        translation_domain=DOMAIN,
+        translation_key="sentence_not_found",
+        translation_placeholders={"sentence_id": sentence_id},
+    )
+
+
+def _invalid(err: Exception) -> ServiceValidationError:
+    return ServiceValidationError(
+        translation_domain=DOMAIN,
+        translation_key="invalid_sentence",
+        translation_placeholders={"error": str(err)},
+    )
+
+
+def _conflict() -> HomeAssistantError:
+    return HomeAssistantError(
+        translation_domain=DOMAIN, translation_key="sentence_conflict"
+    )
+
+
+async def _async_current_revision(
+    storage: SentenceStorage, sentence_id: str, revision: str | None
+) -> str:
+    """Use the caller's revision, or the file's current one for automations."""
+    if revision:
+        return revision
+    row = await storage.get_one(sentence_id)
+    if row is None or not row.get("revision"):
+        raise _not_found(sentence_id)
+    return row["revision"]
+
+
+async def _async_reload_conversation(hass: HomeAssistant, call: ServiceCall) -> None:
+    await hass.services.async_call(
+        "conversation", "reload", {}, blocking=True, context=call.context
+    )
+
+
+def async_register_services(hass: HomeAssistant) -> None:
+    """Register the integration services (idempotent across entry reloads)."""
+
+    async def _handle_reload(call: ServiceCall) -> None:
+        await _async_require_admin(hass, call)
+        await _async_reload_conversation(hass, call)
+
+    async def _handle_create(call: ServiceCall) -> ServiceResponse:
+        await _async_require_admin(hass, call)
+        payload = {
+            "language": call.data["language"],
+            "intent": call.data["intent"],
+            "sentences": call.data["sentences"],
+            "slots": call.data.get("slots") or {},
+            "response": call.data.get("response") or "",
+        }
+        try:
+            sentence_id = await _storage(hass).create(payload, context=call.context)
+        except SentenceConflictError as err:
+            raise _conflict() from err
+        except ValueError as err:
+            raise _invalid(err) from err
+        if call.data[ATTR_RELOAD]:
+            await _async_reload_conversation(hass, call)
+        return {"id": sentence_id}
+
+    async def _handle_update(call: ServiceCall) -> ServiceResponse:
+        await _async_require_admin(hass, call)
+        storage = _storage(hass)
+        sentence_id = call.data[ATTR_SENTENCE_ID]
+        patch: dict[str, Any] = {
+            key: call.data[key]
+            for key in ("sentences", "slots", "response")
+            if key in call.data
+        }
+        if "sentences" in patch and not any(str(s).strip() for s in patch["sentences"]):
+            raise _invalid(ValueError("sentences must not be empty"))
+        try:
+            revision = await _async_current_revision(
+                storage, sentence_id, call.data.get(ATTR_REVISION)
+            )
+            changed = await storage.update(
+                sentence_id, patch, revision, context=call.context
+            )
+        except SentenceConflictError as err:
+            raise _conflict() from err
+        except ValueError as err:
+            raise _invalid(err) from err
+        if not changed:
+            raise _not_found(sentence_id)
+        if call.data[ATTR_RELOAD]:
+            await _async_reload_conversation(hass, call)
+        return {"id": sentence_id}
+
+    async def _handle_delete(call: ServiceCall) -> ServiceResponse:
+        await _async_require_admin(hass, call)
+        storage = _storage(hass)
+        sentence_id = call.data[ATTR_SENTENCE_ID]
+        try:
+            revision = await _async_current_revision(
+                storage, sentence_id, call.data.get(ATTR_REVISION)
+            )
+            changed = await storage.delete(sentence_id, revision, context=call.context)
+        except SentenceConflictError as err:
+            raise _conflict() from err
+        except ValueError as err:
+            raise _invalid(err) from err
+        if not changed:
+            raise _not_found(sentence_id)
+        if call.data[ATTR_RELOAD]:
+            await _async_reload_conversation(hass, call)
+        return {"id": sentence_id}
+
+    async def _handle_list(call: ServiceCall) -> ServiceResponse:
+        await _async_require_admin(hass, call)
+        try:
+            items = await _storage(hass).list_all(call.data.get(ATTR_LANGUAGE))
+        except ValueError as err:
+            raise _invalid(err) from err
+        return {"sentences": items}
+
+    registrations = (
+        (SERVICE_RELOAD, _handle_reload, vol.Schema({}), SupportsResponse.NONE),
+        (SERVICE_CREATE, _handle_create, CREATE_SCHEMA, SupportsResponse.OPTIONAL),
+        (SERVICE_UPDATE, _handle_update, UPDATE_SCHEMA, SupportsResponse.OPTIONAL),
+        (SERVICE_DELETE, _handle_delete, DELETE_SCHEMA, SupportsResponse.OPTIONAL),
+        (SERVICE_LIST, _handle_list, LIST_SCHEMA, SupportsResponse.ONLY),
+    )
+    for service, handler, schema, supports_response in registrations:
+        hass.services.async_register(
+            DOMAIN, service, handler, schema=schema, supports_response=supports_response
+        )
+
+
+def async_unregister_services(hass: HomeAssistant) -> None:
+    """Remove every integration service."""
+    for service in SERVICES:
+        hass.services.async_remove(DOMAIN, service)

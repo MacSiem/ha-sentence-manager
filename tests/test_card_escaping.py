@@ -58,19 +58,18 @@ class CardEscapingTests(unittest.TestCase):
 
     def test_reload_service_is_admin_only(self) -> None:
         init_source = INIT_PATH.read_text(encoding="utf-8")
+        services_source = (INIT_PATH.parent / "services.py").read_text(encoding="utf-8")
 
-        self.assertIn(
-            "from homeassistant.helpers.service import async_register_admin_service",
-            init_source,
-        )
-        self.assertIn(
-            'async_register_admin_service(hass, DOMAIN, "reload", _handle_reload)',
-            init_source,
-        )
-        self.assertNotIn(
-            'hass.services.async_register(DOMAIN, "reload", _handle_reload)',
-            init_source,
-        )
+        # Every service, including reload, runs the admin check before its work.
+        self.assertIn("async_register_services(hass)", init_source)
+        self.assertNotIn('hass.services.async_register(DOMAIN, "reload"', init_source)
+        for handler in ("_handle_reload", "_handle_create", "_handle_update",
+                        "_handle_delete", "_handle_list"):
+            with self.subTest(handler=handler):
+                start = services_source.index(f"async def {handler}(call: ServiceCall)")
+                body = services_source[start:services_source.index("\n\n", start)]
+                self.assertIn("await _async_require_admin(hass, call)", body.splitlines()[1])
+        self.assertIn("raise Unauthorized(context=call.context)", services_source)
 
 
 if __name__ == "__main__":

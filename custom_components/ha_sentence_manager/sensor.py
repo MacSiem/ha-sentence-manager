@@ -1,15 +1,21 @@
-"""Count successfully read managed sentences without reloading Assist."""
+"""Read-only sensors: managed entry count and the time of the last change."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 import logging
 
-from homeassistant.components.sensor import SensorEntity
+from homeassistant.components.sensor import (
+    RestoreSensor,
+    SensorDeviceClass,
+    SensorEntity,
+)
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity, DataUpdateCoordinator, UpdateFailed
 
-from .const import DOMAIN
+from .const import DOMAIN, SIGNAL_SENTENCES_CHANGED
+from .entity import sentence_manager_device_info
 from .storage import SentenceStorage
 from .websocket_api import all_household_can_read
 
@@ -23,7 +29,9 @@ async def async_setup_entry(
     storage = hass.data[DOMAIN]["storage"]
     coordinator = SentenceCountCoordinator(hass, entry, storage)
     await coordinator.async_refresh()
-    async_add_entities([SentenceCountSensor(entry, storage, coordinator)])
+    async_add_entities(
+        [SentenceCountSensor(entry, storage, coordinator), SentenceLastChangeSensor(entry)]
+    )
 
 
 class SentenceCountCoordinator(DataUpdateCoordinator[int | None]):
@@ -62,18 +70,19 @@ class SentenceCountSensor(CoordinatorEntity[SentenceCountCoordinator], SensorEnt
         super().__init__(coordinator)
         self.storage = storage
         self._attr_unique_id = f"{entry.entry_id}_sentence_count"
+        self._attr_device_info = sentence_manager_device_info(entry)
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
-        self.storage.on_change = self._async_storage_changed
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass, SIGNAL_SENTENCES_CHANGED, self._async_storage_changed
+            )
+        )
         self.async_on_remove(self.coordinator.entry.add_update_listener(self._async_policy_changed))
 
-    async def async_will_remove_from_hass(self) -> None:
-        self.storage.on_change = None
-        await super().async_will_remove_from_hass()
-
     @callback
-    def _async_storage_changed(self) -> None:
+    def _async_storage_changed(self, _action: str, _changed_at: datetime) -> None:
         self.hass.async_create_task(self.coordinator.async_request_refresh())
 
     async def _async_policy_changed(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -89,3 +98,46 @@ class SentenceCountSensor(CoordinatorEntity[SentenceCountCoordinator], SensorEnt
     @property
     def native_value(self) -> int | None:
         return self.coordinator.data
+
+
+class SentenceLastChangeSensor(RestoreSensor):
+    """When a managed sentence was last created, changed or deleted.
+
+    Counts saves made through the card, the services and the WebSocket API;
+    hand edits of the YAML files are not tracked. Follows the same household
+    read policy as the counter.
+    """
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "last_change"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_icon = "mdi:history"
+    _attr_should_poll = False
+
+    def __init__(self, entry: ConfigEntry) -> None:
+        self.entry = entry
+        self._attr_unique_id = f"{entry.entry_id}_last_change"
+        self._attr_device_info = sentence_manager_device_info(entry)
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        if (last := await self.async_get_last_sensor_data()) is not None and isinstance(
+            last.native_value, datetime
+        ):
+            self._attr_native_value = last.native_value
+        self.async_on_remove(
+            async_dispatcher_connect(self.hass, SIGNAL_SENTENCES_CHANGED, self._async_changed)
+        )
+        self.async_on_remove(self.entry.add_update_listener(self._async_policy_changed))
+
+    @callback
+    def _async_changed(self, _action: str, changed_at: datetime) -> None:
+        self._attr_native_value = changed_at
+        self.async_write_ha_state()
+
+    async def _async_policy_changed(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        self.async_write_ha_state()
+
+    @property
+    def available(self) -> bool:
+        return all_household_can_read(self.entry)

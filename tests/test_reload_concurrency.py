@@ -27,11 +27,15 @@ def module(name, **values):
 
 def load_sources(storage_source):
     module("homeassistant", __path__=[])
-    module("homeassistant.core", HomeAssistant=object, ServiceCall=object)
+    module("homeassistant.core", HomeAssistant=object, ServiceCall=object,
+           Context=object, callback=lambda f: f)
     module("homeassistant.config_entries", ConfigEntry=object)
     module("homeassistant.const", Platform=types.SimpleNamespace(BUTTON="button", SENSOR="sensor"))
     module("homeassistant.helpers", __path__=[])
     module("homeassistant.helpers.service", async_register_admin_service=lambda *a: None)
+    module("homeassistant.helpers.dispatcher", async_dispatcher_send=lambda *a: None)
+    module("homeassistant.util", __path__=[])
+    module("homeassistant.util.dt", utcnow=lambda: None)
     module("homeassistant.components", __path__=[])
     identity = lambda f: f
     module("homeassistant.components.websocket_api", websocket_command=lambda s: identity,
@@ -45,6 +49,8 @@ def load_sources(storage_source):
     module(pkg + ".frontend", async_register_card=noop, async_register_panel=noop,
            async_register_static=noop, async_unregister_card=noop,
            async_unregister_panel=lambda *a: None)
+    module(pkg + ".services", async_register_services=lambda *a: None,
+           async_unregister_services=lambda *a: None)
     component = SOURCE / "custom_components/ha_sentence_manager"
     def load(name, path, package=False):
         spec = importlib.util.spec_from_file_location(name, path,
@@ -68,6 +74,7 @@ class FakeHass:
         self.data = {}
         self.config = types.SimpleNamespace(path=lambda name: str(root / name))
         self.services = types.SimpleNamespace(async_remove=lambda *a: None)
+        self.bus = types.SimpleNamespace(async_fire=lambda *a, **kw: None)
         async def forward_entry_setups(*args):
             return None
         async def unload_platforms(*args):
@@ -89,6 +96,8 @@ class Connection:
         self.result = value
     def send_error(self, _id, code, detail):
         self.error = {"code": code, "detail": detail}
+    def context(self, _msg):
+        return None
 
 
 class ObservedLock:

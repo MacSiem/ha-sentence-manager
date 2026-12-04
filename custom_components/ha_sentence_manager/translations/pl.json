@@ -34,7 +34,115 @@
     "sensor": {
       "sentence_count": {
         "name": "Własne wpisy zdań"
+      },
+      "last_change": {
+        "name": "Ostatnia zmiana zdań"
       }
+    }
+  },
+  "services": {
+    "reload": {
+      "name": "Przeładuj zdania",
+      "description": "Prosi integrację konwersacji o ponowne wczytanie plików własnych zdań, np. po ręcznej edycji pliku YAML. Tylko dla administratorów."
+    },
+    "create_sentence": {
+      "name": "Utwórz zdanie",
+      "description": "Zapisuje nowy wpis własnych zdań w tych samych plikach, których używa karta, i zwraca jego identyfikator. Tylko dla administratorów.",
+      "fields": {
+        "language": {
+          "name": "Język",
+          "description": "Język Assist zdania, np. pl lub en."
+        },
+        "intent": {
+          "name": "Intencja",
+          "description": "Intencja wywoływana przez zdania, np. HassTurnOn lub własna nazwa intencji."
+        },
+        "sentences": {
+          "name": "Zdania",
+          "description": "Jeden lub więcej szablonów zdań. Użyj [a|b] dla alternatyw i {slot} dla slotów."
+        },
+        "slots": {
+          "name": "Sloty",
+          "description": "Stałe wartości slotów jako tekst, np. name: Lampa w salonie."
+        },
+        "response": {
+          "name": "Odpowiedź",
+          "description": "Opcjonalna odpowiedź głosowa."
+        },
+        "reload": {
+          "name": "Przeładuj Assist",
+          "description": "Przeładuj zdania Assist po zapisie. Wyłącz przy kilku zmianach z rzędu i przeładuj raz na końcu."
+        }
+      }
+    },
+    "update_sentence": {
+      "name": "Zmień zdanie",
+      "description": "Zmienia zdania, sloty lub odpowiedź zapisanego wpisu. Język i intencja pozostają bez zmian. Tylko dla administratorów.",
+      "fields": {
+        "sentence_id": {
+          "name": "Identyfikator zdania",
+          "description": "Identyfikator zwrócony przez Utwórz zdanie lub Lista zdań."
+        },
+        "sentences": {
+          "name": "Zdania",
+          "description": "Nowa lista szablonów zdań. Zastępuje dotychczasową."
+        },
+        "slots": {
+          "name": "Sloty",
+          "description": "Nowe stałe wartości slotów. Zastępują dotychczasowe."
+        },
+        "response": {
+          "name": "Odpowiedź",
+          "description": "Nowa odpowiedź głosowa. Pozostaw puste, aby ją usunąć."
+        },
+        "revision": {
+          "name": "Rewizja",
+          "description": "Opcjonalna rewizja z akcji Lista zdań. Gdy jest podana, zmiana zostanie odrzucona, jeśli plik zmienił się od tego odczytu."
+        },
+        "reload": {
+          "name": "Przeładuj Assist",
+          "description": "Przeładuj zdania Assist po zapisie."
+        }
+      }
+    },
+    "delete_sentence": {
+      "name": "Usuń zdanie",
+      "description": "Usuwa zapisany wpis. Tylko dla administratorów.",
+      "fields": {
+        "sentence_id": {
+          "name": "Identyfikator zdania",
+          "description": "Identyfikator zwrócony przez Utwórz zdanie lub Lista zdań."
+        },
+        "revision": {
+          "name": "Rewizja",
+          "description": "Opcjonalna rewizja z akcji Lista zdań. Gdy jest podana, usunięcie zostanie odrzucone, jeśli plik zmienił się od tego odczytu."
+        },
+        "reload": {
+          "name": "Przeładuj Assist",
+          "description": "Przeładuj zdania Assist po usunięciu."
+        }
+      }
+    },
+    "list_sentences": {
+      "name": "Lista zdań",
+      "description": "Zwraca zapisane wpisy z identyfikatorami i rewizjami jako odpowiedź akcji. Tylko dla administratorów.",
+      "fields": {
+        "language": {
+          "name": "Język",
+          "description": "Zwróć tylko wpisy w tym języku."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "sentence_not_found": {
+      "message": "Nie znaleziono zapisanego wpisu zdań o identyfikatorze {sentence_id}."
+    },
+    "invalid_sentence": {
+      "message": "Wpis zdań jest nieprawidłowy: {error}"
+    },
+    "sentence_conflict": {
+      "message": "Plik zdań zmienił się od ostatniego odczytu. Pobierz listę zdań ponownie i spróbuj jeszcze raz."
     }
   }
 }

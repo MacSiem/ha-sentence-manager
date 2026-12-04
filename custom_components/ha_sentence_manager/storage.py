@@ -34,11 +34,14 @@ import threading
 import uuid
 from urllib.parse import quote, unquote
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
 
 from homeassistant.core import HomeAssistant
+
+if TYPE_CHECKING:
+    from homeassistant.core import Context
 
 from .const import CUSTOM_SENTENCES_DIR_NAME, DOMAIN, FILE_PREFIX
 
@@ -67,7 +70,9 @@ class SentenceStorage:
     def __init__(self, hass: HomeAssistant) -> None:
         """Bind the storage helper to a Home Assistant instance."""
         self.hass = hass
-        self.on_change: Callable[[], None] | None = None
+        # Called on the event loop after a successful create/update/delete with
+        # ``(action, sentence_id, context)``; the integration fires its event.
+        self.on_change: Callable[[str, str, Context | None], None] | None = None
         # Only synchronous executor work takes this lock, never the event loop.
         # Guard the whole read/check/write, including the parallel ID sidecar.
         # The domain bucket survives config-entry unload/reload. Old executor
@@ -110,7 +115,14 @@ class SentenceStorage:
             self._get_one_sync, lang, intent, sentence_id
         )
 
-    async def create(self, payload: dict[str, Any]) -> str:
+    def _notify(self, action: str, sentence_id: str, context: Context | None) -> None:
+        """Report a committed change to the integration (event + entities)."""
+        if self.on_change is not None:
+            self.on_change(action, sentence_id, context)
+
+    async def create(
+        self, payload: dict[str, Any], *, context: Context | None = None
+    ) -> str:
         """Append a new sentence entry and return its generated id."""
         language = str(payload["language"]).strip()
         intent = str(payload["intent"]).strip()
@@ -130,11 +142,17 @@ class SentenceStorage:
             response,
             sentence_id,
         )
-        if self.on_change is not None:
-            self.on_change()
+        self._notify("create", sentence_id, context)
         return sentence_id
 
-    async def update(self, sentence_id: str, patch: dict[str, Any], revision: str) -> bool:
+    async def update(
+        self,
+        sentence_id: str,
+        patch: dict[str, Any],
+        revision: str,
+        *,
+        context: Context | None = None,
+    ) -> bool:
         """Apply ``patch`` (sentences / slots / response) to an existing entry."""
         if "language" in patch or "intent" in patch:
             _LOGGER.warning(
@@ -148,11 +166,13 @@ class SentenceStorage:
         changed = await self.hass.async_add_executor_job(
             self._update_sync, lang, intent, sentence_id, patch, revision
         )
-        if changed and self.on_change is not None:
-            self.on_change()
+        if changed:
+            self._notify("update", sentence_id, context)
         return changed
 
-    async def delete(self, sentence_id: str, revision: str) -> bool:
+    async def delete(
+        self, sentence_id: str, revision: str, *, context: Context | None = None
+    ) -> bool:
         """Remove an entry; drop the file (and sidecar) if it ends up empty."""
         parsed = self._parse_id(sentence_id)
         if parsed is None:
@@ -161,8 +181,8 @@ class SentenceStorage:
         changed = await self.hass.async_add_executor_job(
             self._delete_sync, lang, intent, sentence_id, revision
         )
-        if changed and self.on_change is not None:
-            self.on_change()
+        if changed:
+            self._notify("delete", sentence_id, context)
         return changed
 
     # ---------------------------------------------------------------- path helpers
