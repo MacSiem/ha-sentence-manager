@@ -9,5 +9,32 @@
     "abort": {
       "single_instance_allowed": "Only a single instance of this integration is allowed."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Household read access",
+        "description": "Choose who can read custom sentences. Only administrators can create, edit, delete, or reload sentences.",
+        "data": {
+          "allow_household_read": "Allow all household accounts to read",
+          "household_read_users": "Accounts allowed to read when access is restricted"
+        },
+        "data_description": {
+          "household_read_users": "Leave this empty to allow only administrators when household access is off."
+        }
+      }
+    }
+  },
+  "entity": {
+    "button": {
+      "reload": {
+        "name": "Reload sentences"
+      }
+    },
+    "sensor": {
+      "sentence_count": {
+        "name": "Managed sentence entries"
+      }
+    }
   }
 }

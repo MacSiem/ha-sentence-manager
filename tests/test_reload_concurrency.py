@@ -29,6 +29,7 @@ def load_sources(storage_source):
     module("homeassistant", __path__=[])
     module("homeassistant.core", HomeAssistant=object, ServiceCall=object)
     module("homeassistant.config_entries", ConfigEntry=object)
+    module("homeassistant.const", Platform=types.SimpleNamespace(BUTTON="button", SENSOR="sensor"))
     module("homeassistant.helpers", __path__=[])
     module("homeassistant.helpers.service", async_register_admin_service=lambda *a: None)
     module("homeassistant.components", __path__=[])
@@ -67,6 +68,14 @@ class FakeHass:
         self.data = {}
         self.config = types.SimpleNamespace(path=lambda name: str(root / name))
         self.services = types.SimpleNamespace(async_remove=lambda *a: None)
+        async def forward_entry_setups(*args):
+            return None
+        async def unload_platforms(*args):
+            return True
+        self.config_entries = types.SimpleNamespace(
+            async_forward_entry_setups=forward_entry_setups,
+            async_unload_platforms=unload_platforms,
+        )
         self.pool, self.loop = pool, loop
     def async_add_executor_job(self, fn, *args):
         return self.loop.run_in_executor(self.pool, fn, *args)

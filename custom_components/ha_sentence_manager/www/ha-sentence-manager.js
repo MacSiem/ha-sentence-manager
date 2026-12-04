@@ -972,7 +972,7 @@ button:focus-visible,summary:focus-visible,a:focus-visible,input:focus-visible,s
 .tabs button[data-tab]:focus-visible { outline-offset:-3px; }
 .ht-tab-picker { display:none;min-width:0;gap:6px;margin:0 0 16px; }
 .ht-tab-picker select { width:100%;font:inherit;color:var(--primary-text-color,inherit);background:var(--card-background-color,transparent);padding:8px;border:1px solid var(--divider-color,#aaa);border-radius:8px; }
-.tabs[hidden],.ht-tab-picker[hidden] { display:none !important; }
+.tabs[hidden],.ht-tab-picker[hidden],[data-sentence-private][hidden] { display:none !important; }
 .donate-section[data-source="own-card"] a { min-height:44px;min-width:44px; }
 .intro-banner,.tip-banner { padding-right:64px !important; }
 @container ha-tools-card (width < 280px) {
@@ -996,6 +996,23 @@ function _friendlyIntent(name, lang) {
   return label ? `${label} (${name})` : name;
 }
 
+const _SENTENCE_TAB_LABELS = {
+  'ha-sentences': { icon: '🏠', pl: 'Zdania HA', en: 'HA Sentences' },
+  editor: { icon: '✏️', pl: 'Edytor', en: 'Editor' },
+  list: { icon: '📋', pl: 'Zdania', en: 'Sentences' },
+  test: { icon: '🧪', pl: 'Test', en: 'Test' },
+  export: { icon: '📦', pl: 'Import/Eksport', en: 'Import/Export' },
+  actions: { icon: '⚙️', pl: 'Własne akcje', en: 'Custom Actions' },
+};
+const _SENTENCE_TABS = Object.keys(_SENTENCE_TAB_LABELS);
+
+function _configuredSentenceTabs(config) {
+  const tabs = Array.isArray(config.tabs)
+    ? [...new Set(config.tabs.filter(tab => _SENTENCE_TABS.includes(tab)))]
+    : [];
+  return tabs.length ? tabs : _SENTENCE_TABS;
+}
+
 class HASentenceManager extends HTMLElement {
   constructor() {
     super();
@@ -1004,6 +1021,11 @@ class HASentenceManager extends HTMLElement {
     this._hass = null;
     this._dataEpoch = 0;
     this._sentenceReadsPending = 0;
+    this._sentenceListGeneration = 0;
+    this._sentenceGroupGeneration = 0;
+    this._visibilityHandler = () => {
+      if (!this.ownerDocument.hidden && this._hass) this._revalidateSentenceAccess();
+    };
     this._sentenceUserId = undefined;
     this.config = {};
     this.sentences = [];           // populated from integration WS API once `hass` is set
@@ -1079,8 +1101,20 @@ class HASentenceManager extends HTMLElement {
   }
 
   setConfig(config) {
+    const previousTab = this.currentTab;
+    const previousDefault = this.config.default_tab;
     this.config = config;
-    this.render();
+    const tabs = _configuredSentenceTabs(config);
+    if (config.default_tab !== previousDefault || !tabs.includes(this.currentTab)) {
+      this.currentTab = tabs.includes(config.default_tab) ? config.default_tab : tabs[0];
+    }
+    if (!tabs.includes('editor')) {
+      this.editingId = null;
+      this.editingIndex = null;
+    }
+    if (this.currentTab === previousTab) this._renderPreservingDrafts();
+    else this.render();
+    this._scheduleInitialSentenceDetection();
   }
 
   set hass(hass) {
@@ -1108,6 +1142,8 @@ class HASentenceManager extends HTMLElement {
     this._sentenceUserId = hass?.user?.id;
     this._sentenceAdmin = hass?.user?.is_admin === true;
     this._hass = hass;
+    if (prevHass && permissionsChanged && hass) this._revalidateSentenceAccess();
+    this._scheduleSentenceRefresh();
     this._syncSentenceReportState();
     if (!hass) {
       this._destroySentenceReport();
@@ -1124,18 +1160,11 @@ class HASentenceManager extends HTMLElement {
       this._firstHassRender = true;
       this.render();
       this._lastRenderTime = Date.now();
-      // Auto-detect intents on first hass load if on ha-sentences tab
-      if (this.currentTab === 'ha-sentences' && !this._autoDetectRan && !this._haSentences) {
-        this._autoDetectRan = true;
-        const epoch = this._dataEpoch;
-        this._detectTimer = setTimeout(() => {
-          if (!this._disconnectPending && epoch === this._dataEpoch && this._hass) this._autoDetectIntents();
-        }, 500);
-      }
+      this._scheduleInitialSentenceDetection();
       return;
     }
     if (permissionsChanged || identityChanged) this.render();
-    else if (previousLanguage !== this._lang) this._renderLocalePreservingDrafts();
+    else if (previousLanguage !== this._lang) this._renderPreservingDrafts();
     this._updateSentenceReportAvailability();
     this._refreshSentenceReportLocale();
     // Only re-render on hass update if entities actually changed
@@ -1143,20 +1172,41 @@ class HASentenceManager extends HTMLElement {
     // Re-rendering is handled explicitly by user actions (tab switch, save, etc.)
   }
 
-  _renderLocalePreservingDrafts() {
+  _scheduleInitialSentenceDetection() {
+    if (this.currentTab !== 'ha-sentences' || !this._hass || this._autoDetectRan || this._haSentences) return;
+    clearTimeout(this._detectTimer);
+    const epoch = this._dataEpoch;
+    this._detectTimer = setTimeout(() => {
+      if (this._disconnectPending || epoch !== this._dataEpoch || !this._hass ||
+          this.currentTab !== 'ha-sentences' || this._autoDetectRan || this._haSentencesLoading || this._haSentences) return;
+      this._autoDetectRan = true;
+      this._autoDetectIntents();
+    }, 500);
+  }
+
+  _renderPreservingDrafts() {
     const active = this.shadowRoot?.activeElement;
-    const fields = Array.from(this.shadowRoot?.querySelectorAll('input[id], textarea[id], select[id]') || [])
-      .map(field => ({ id: field.id, value: field.value, checked: field.checked, scrollTop: field.scrollTop }));
+    const tabFocus = _rememberTabFocus(this);
+    const fields = Array.from(this.shadowRoot?.querySelectorAll('.tab-content :is(input, textarea, select)[id]:not([readonly])') || [])
+      .map(field => ({
+        id: field.id, value: field.value, checked: field.checked,
+        scrollTop: field.scrollTop, scrollLeft: field.scrollLeft,
+      }));
     // Slot rows are created while editing and retain their removal listeners.
-    const slotRows = Array.from(this.shadowRoot?.querySelector('#slots-container')?.children || []);
+    const slotContainer = this.shadowRoot?.querySelector('#slots-container');
+    const slotRows = Array.from(slotContainer?.children || []);
     const selection = active && 'selectionStart' in active ? {
       start: active.selectionStart, end: active.selectionEnd, direction: active.selectionDirection,
     } : null;
     this.render();
-    for (const row of slotRows) {
-      const remove = row.querySelector('.remove-slot-btn');
-      if (remove) remove.textContent = this._lang === 'pl' ? 'Usuń' : 'Remove';
-      this.shadowRoot.querySelector('#slots-container')?.appendChild(row);
+    if (!this.shadowRoot) return;
+    const currentSlots = this.shadowRoot.querySelector('#slots-container');
+    if (currentSlots && currentSlots !== slotContainer) {
+      for (const row of slotRows) {
+        const remove = row.querySelector('.remove-slot-btn');
+        if (remove) remove.textContent = this._lang === 'pl' ? 'Usuń' : 'Remove';
+        currentSlots.appendChild(row);
+      }
     }
     for (const field of fields) {
       const current = this.shadowRoot.getElementById(field.id);
@@ -1164,8 +1214,10 @@ class HASentenceManager extends HTMLElement {
       current.value = field.value;
       if (field.checked !== undefined) current.checked = field.checked;
       current.scrollTop = field.scrollTop;
+      current.scrollLeft = field.scrollLeft;
     }
     this._filterSentenceList();
+    if (tabFocus) return;
     const current = active?.id ? this.shadowRoot.getElementById(active.id)
       : active?.isConnected ? active : null;
     if (current) {
@@ -1373,17 +1425,26 @@ class HASentenceManager extends HTMLElement {
   async _apiCreate(payload) {
     this._requireSentenceAdmin();
     if (!this._hass) throw new Error('Home Assistant connection not ready');
-    return await this._hass.callWS({ type: 'ha_sentence_manager/create', ...payload });
+    const epoch = this._dataEpoch;
+    const result = await this._hass.callWS({ type: 'ha_sentence_manager/create', ...payload });
+    if (epoch === this._dataEpoch) this._invalidateSentenceReads();
+    return result;
   }
   async _apiUpdate(sentence_id, patch, revision) {
     this._requireSentenceAdmin();
     if (!this._hass) throw new Error('Home Assistant connection not ready');
-    return await this._hass.callWS({ type: 'ha_sentence_manager/update', sentence_id, patch, revision });
+    const epoch = this._dataEpoch;
+    const result = await this._hass.callWS({ type: 'ha_sentence_manager/update', sentence_id, patch, revision });
+    if (epoch === this._dataEpoch && result?.ok !== false) this._invalidateSentenceReads();
+    return result;
   }
   async _apiDelete(sentence_id, revision) {
     this._requireSentenceAdmin();
     if (!this._hass) throw new Error('Home Assistant connection not ready');
-    return await this._hass.callWS({ type: 'ha_sentence_manager/delete', sentence_id, revision });
+    const epoch = this._dataEpoch;
+    const result = await this._hass.callWS({ type: 'ha_sentence_manager/delete', sentence_id, revision });
+    if (epoch === this._dataEpoch && result?.ok !== false) this._invalidateSentenceReads();
+    return result;
   }
   async _apiReload() {
     this._requireSentenceAdmin();
@@ -1391,7 +1452,56 @@ class HASentenceManager extends HTMLElement {
     try { const result = await this._hass.callWS({ type: 'ha_sentence_manager/reload' }); return result?.ok === true; }
     catch (e) { console.warn('[ha-sentence-manager] reload failed'); return false; }
   }
-  async _reloadFromApi({ preserveDrafts = false } = {}) {
+  _invalidateSentenceReads() {
+    this._sentenceListGeneration++;
+    this._sentenceGroupGeneration++;
+    this._haSentencesLoading = false;
+  }
+
+  _revalidateSentenceAccess() {
+    this._invalidateSentenceReads();
+    this._sentenceAccessPending = true;
+    this._sentencesLoaded = true;
+    this._renderPreservingDrafts();
+    this._reloadFromApi({ preserveDrafts: true, background: true, refreshGroup: true });
+  }
+
+  _scheduleSentenceRefresh() {
+    if (!this.isConnected || !this._hass || this._sentenceRefreshTimer) return;
+    this._sentenceRefreshTimer = setInterval(() => {
+      if (this.ownerDocument.hidden || this._sentenceReadsPending || this._haSentencesLoading) return;
+      this._reloadFromApi({ preserveDrafts: true, background: true });
+    }, 30000);
+  }
+
+  _updateSentenceReadAccess(error) {
+    if (error?.code === 'unauthorized') {
+      this._sentenceReadDenied = true;
+      this.sentences = [];
+      this._haSentences = null;
+      this._haSentencesError = this._sentenceReadDeniedMessage();
+    } else if (!error) {
+      if (this._sentenceReadDenied) this._haSentencesError = null;
+      this._sentenceReadDenied = false;
+    }
+  }
+
+  _sentenceReadDeniedMessage() {
+    return this._lang === 'pl'
+      ? 'Administrator ograniczył dostęp do zapisanych zdań.'
+      : 'Your administrator has restricted access to saved sentences.';
+  }
+
+  _groupHaSentences(items) {
+    const grouped = { language: this.config.language || null, intents: Object.create(null), lists: Object.create(null) };
+    for (const item of items) {
+      const intent = item.intent || 'Unknown';
+      (grouped.intents[intent] ||= []).push(...(item.sentences || []));
+    }
+    return Object.keys(grouped.intents).length ? grouped : null;
+  }
+
+  async _reloadFromApi({ preserveDrafts = false, background = false, refreshGroup = false } = {}) {
     // Map server entries → card row model. Server returns
     //   {id, language, intent, sentences:[...], slots, response}
     // The card UI works on a single trigger phrase per row; when a server entry
@@ -1400,20 +1510,38 @@ class HASentenceManager extends HTMLElement {
     // so subsequent edits don't silently drop sibling phrases.
     const epoch = this._dataEpoch;
     this._sentenceReadsPending++;
+    const previousError = this._apiError;
+    const wasAccessPending = this._sentenceAccessPending;
+    const requestedLanguage = this._currentLanguage;
+    const listGeneration = ++this._sentenceListGeneration;
+    const groupAll = (refreshGroup || (background && (this.currentTab === 'ha-sentences' || this._haSentences))) && !Object.hasOwn(this._haSentences || {}, '_sourceFile');
+    const groupGeneration = groupAll ? ++this._sentenceGroupGeneration : null;
     let items;
     try {
-      items = await this._apiList(this._currentLanguage || null);
-      if (this._disconnectPending || epoch !== this._dataEpoch || !this._hass) return;
-      this._sentenceReadsPending--;
+      items = await this._apiList(groupAll ? null : requestedLanguage || null);
+      if (epoch === this._dataEpoch) this._sentenceReadsPending--;
+      if (this._disconnectPending || epoch !== this._dataEpoch || listGeneration !== this._sentenceListGeneration || !this._hass) return;
+      if (!groupAll && requestedLanguage !== this._currentLanguage) {
+        this._reloadFromApi({ preserveDrafts: true, background, refreshGroup });
+        return;
+      }
+      this._sentenceAccessPending = false;
       this._apiError = null;
+      this._updateSentenceReadAccess();
     } catch (e) {
-      if (this._disconnectPending || epoch !== this._dataEpoch || !this._hass) return;
-      this._sentenceReadsPending--;
-      this._apiError = e.message || String(e);
-      preserveDrafts ? this._renderLocalePreservingDrafts() : this.render();
+      if (epoch === this._dataEpoch) this._sentenceReadsPending--;
+      if (this._disconnectPending || epoch !== this._dataEpoch || listGeneration !== this._sentenceListGeneration || !this._hass) return;
+      if (e?.code === 'unauthorized') this._sentenceAccessPending = false;
+      this._updateSentenceReadAccess(e);
+      this._apiError = this._sentenceReadDenied ? this._sentenceReadDeniedMessage() : e.message || String(e);
+      if (background && this._apiError === previousError && !wasAccessPending) return;
+      preserveDrafts ? this._renderPreservingDrafts() : this.render();
       return;
     }
-    this.sentences = items.map(item => ({
+    const applyGroup = groupAll && groupGeneration === this._sentenceGroupGeneration && !Object.hasOwn(this._haSentences || {}, '_sourceFile');
+    const grouped = applyGroup ? this._groupHaSentences(items) : this._haSentences;
+    if (groupAll && this._currentLanguage) items = items.filter(item => item.language === this._currentLanguage);
+    const rows = items.map(item => ({
       id: item.id,
       revision: item.revision,
       language: item.language,
@@ -1423,7 +1551,12 @@ class HASentenceManager extends HTMLElement {
       response: item.response || '',
       _allSentences: Array.isArray(item.sentences) ? item.sentences.slice() : [],
     }));
-    preserveDrafts ? this._renderLocalePreservingDrafts() : this.render();
+    if (background && !previousError && JSON.stringify(rows) === JSON.stringify(this.sentences) &&
+        JSON.stringify(grouped) === JSON.stringify(this._haSentences) && !this._haSentencesError && !wasAccessPending) return;
+    this.sentences = rows;
+    this._haSentences = grouped;
+    if (applyGroup) this._haSentencesError = null;
+    preserveDrafts ? this._renderPreservingDrafts() : this.render();
   }
   _integrationMissingHint() {
     return this._lang === 'pl'
@@ -1456,28 +1589,26 @@ class HASentenceManager extends HTMLElement {
   async _loadHaSentences() {
     if (!this._hass || this._haSentencesLoading) return;
     const epoch = this._dataEpoch;
+    const groupGeneration = ++this._sentenceGroupGeneration;
+    const sourceAtStart = this._haSentences;
     this._haSentencesLoading = true;
     this._haSentencesError = null;
-    this._renderLocalePreservingDrafts();
+    this._renderPreservingDrafts();
     try {
       const items = await this._apiList(null);
-      if (this._disconnectPending || epoch !== this._dataEpoch || !this._hass) return;
+      if (this._disconnectPending || epoch !== this._dataEpoch || groupGeneration !== this._sentenceGroupGeneration || !this._hass) return;
       this._apiError = null;
-      const grouped = { language: this.config.language || null, intents: Object.create(null), lists: Object.create(null) };
-      for (const item of (items || [])) {
-        const key = item.intent || 'Unknown';
-        if (!grouped.intents[key]) grouped.intents[key] = [];
-        for (const s of (item.sentences || [])) grouped.intents[key].push(s);
-      }
-      this._haSentences = Object.keys(grouped.intents).length ? grouped : null;
+      this._updateSentenceReadAccess();
+      if (this._haSentences === sourceAtStart || !Object.hasOwn(this._haSentences || {}, '_sourceFile')) this._haSentences = this._groupHaSentences(items || []);
     } catch (e) {
-      if (this._disconnectPending || epoch !== this._dataEpoch || !this._hass) return;
-      this._haSentencesError = e && e.message ? e.message : String(e);
+      if (this._disconnectPending || epoch !== this._dataEpoch || groupGeneration !== this._sentenceGroupGeneration || !this._hass) return;
+      this._updateSentenceReadAccess(e);
+      this._haSentencesError = this._sentenceReadDenied ? this._sentenceReadDeniedMessage() : e?.message || String(e);
       this._apiError = this._haSentencesError;
       this._haSentences = null;
     }
     this._haSentencesLoading = false;
-    this._renderLocalePreservingDrafts();
+    this._renderPreservingDrafts();
   }
 
   // Parse custom_sentences YAML into structured data
@@ -1602,6 +1733,7 @@ class HASentenceManager extends HTMLElement {
   }
 
   testSentenceMatching(testInput) {
+    if (this._sentenceAccessPending) return [];
     const results = [];
     this.sentences.forEach((sentence, index) => {
       const pattern = sentence.trigger.replace(/\{[^}]+\}/g, '([\\w\\s-]+)');
@@ -1626,6 +1758,7 @@ class HASentenceManager extends HTMLElement {
   }
 
   exportAsYaml() {
+    if (this._sentenceAccessPending) return 'custom_sentences:\n';
     let yaml = 'custom_sentences:\n';
     this.sentences.forEach(sentence => {
       yaml += `  - trigger: ${JSON.stringify(sentence.trigger)}\n`;
@@ -2069,7 +2202,7 @@ class HASentenceManager extends HTMLElement {
         }
       }
       if (!current()) return;
-      await this._reloadFromApi();
+      await this._reloadFromApi({ preserveDrafts: true, refreshGroup: true });
       if (!current()) return;
       result.listUnavailable = !!this._apiError;
       const reloaded = await this._apiReload();
@@ -2188,8 +2321,8 @@ class HASentenceManager extends HTMLElement {
     if (draft === this._sentenceDraftSnapshot()) {
       this.clearForm();
       if (this._disconnectPending || epoch !== this._dataEpoch) return;
-      await this._reloadFromApi({ preserveDrafts: true });
     }
+    await this._reloadFromApi({ preserveDrafts: true, refreshGroup: true });
     if (this._disconnectPending || epoch !== this._dataEpoch) return;
     const reloaded = await this._apiReload();
     if (this._disconnectPending || epoch !== this._dataEpoch) return;
@@ -2209,6 +2342,7 @@ class HASentenceManager extends HTMLElement {
   }
 
   editSentence(indexOrId) {
+    if (!this._canManageSentences() || !_configuredSentenceTabs(this.config).includes('editor')) return;
     // Accept either a numeric index (legacy onClick code) or a sentence id.
     let sentence;
     if (typeof indexOrId === 'number') {
@@ -2270,7 +2404,7 @@ class HASentenceManager extends HTMLElement {
       return;
     }
     if (this._disconnectPending || epoch !== this._dataEpoch) return;
-    await this._reloadFromApi();
+    await this._reloadFromApi({ preserveDrafts: true, refreshGroup: true });
     if (this._disconnectPending || epoch !== this._dataEpoch) return;
     const reloaded = await this._apiReload();
     if (this._disconnectPending || epoch !== this._dataEpoch) return;
@@ -2326,23 +2460,18 @@ class HASentenceManager extends HTMLElement {
   render() {
     this._syncSentenceReportState();
     if (!this._hass) return;
-    const tabFocus = _rememberTabFocus(this);
+    const tabs = _configuredSentenceTabs(this.config);
+    if (!tabs.includes(this.currentTab)) {
+      this.currentTab = tabs.includes(this.config.default_tab) ? this.config.default_tab : tabs[0];
+    }
+    const navScroll = this.shadowRoot?.querySelector('.tabs')?.scrollLeft;
+    const focusedHelp = this.shadowRoot?.activeElement?.id === 'tip-banner-summary';
+    const tabFocus = _rememberTabFocus(this) || (focusedHelp && this.config.show_help === false ? { tab: this.currentTab } : null);
     if (!this.shadowRoot) {
       this.attachShadow({ mode: 'open' });
     }
     if (!this.shadowRoot.querySelector('style')) {
       this.shadowRoot.innerHTML = this.getStyles();
-    }
-
-    // Build only the active tab content to avoid unnecessary DOM
-    let activeTabContent = '';
-    switch (this.currentTab) {
-      case 'ha-sentences': activeTabContent = this._renderHaSentencesTab(); break;
-      case 'editor': activeTabContent = this.renderEditor(); break;
-      case 'list': activeTabContent = this.renderList(); break;
-      case 'test': activeTabContent = this.renderTest(); break;
-      case 'export': activeTabContent = this.renderExport(); break;
-      case 'actions': activeTabContent = this._renderActionsTab(); break;
     }
 
     const container = document.createElement('div');
@@ -2352,8 +2481,8 @@ class HASentenceManager extends HTMLElement {
         <h1 class="card-title">${_esc(this.config.title) || 'Sentence Manager'}</h1>
       </div>
 
-      <details class="tip-banner" id="tip-banner" ${this._tipsOpen ? 'open' : ''}>
-        <summary class="tip-banner-title">💡 ${this._lang === 'pl' ? 'Jak działają komendy głosowe?' : 'How do voice commands work?'}</summary>
+      ${this.config.show_help === false ? '' : `<details class="tip-banner" id="tip-banner" ${this._tipsOpen ? 'open' : ''}>
+        <summary class="tip-banner-title" id="tip-banner-summary">💡 ${this._lang === 'pl' ? 'Jak działają komendy głosowe?' : 'How do voice commands work?'}</summary>
         <ul>
           <li><strong>${this._lang === 'pl' ? 'Edytor' : 'Editor'}</strong> — ${this._lang === 'pl' ? 'tworzysz zdania (sentences), które HA rozpoznaje jako komendy głosowe.' : 'you create sentences that HA recognizes as voice commands.'}</li>
           <li><strong>${this._lang === 'pl' ? 'Składnia:' : 'Syntax:'}</strong> ${this._lang === 'pl' ? 'użyj <code>[opcja1|opcja2]</code> dla alternatyw, <code>{slot_name}</code> dla zmiennych.' : 'use <code>[option1|option2]</code> for alternatives, <code>{slot_name}</code> for variables.'}</li>
@@ -2362,23 +2491,23 @@ class HASentenceManager extends HTMLElement {
           <li><strong>${this._lang === 'pl' ? 'Import/Eksport' : 'Import/Export'}</strong> — ${this._lang === 'pl' ? 'eksportuj do YAML, importuj wklejony YAML.' : 'export to YAML, import pasted YAML.'}</li>
           <li><strong>${this._lang === 'pl' ? 'Przykład:' : 'Example:'}</strong> <code>${this._lang === 'pl' ? '[włącz|zapal] [światło|lampę]' : '[turn on|light] [light|lamp]'} ${this._lang === 'pl' ? 'w' : 'in'} {room}</code></li>
         </ul>
-      </details>
+      </details>`}
 
       <div class="tabs">
-        <button class="tab-btn ${this.currentTab === 'ha-sentences' ? 'active' : ''}" aria-pressed="${this.currentTab === 'ha-sentences'}" data-tab="ha-sentences">\u{1F3E0} ${this._lang === 'pl' ? 'Zdania HA' : 'HA Sentences'}</button>
-        <button class="tab-btn ${this.currentTab === 'editor' ? 'active' : ''}" aria-pressed="${this.currentTab === 'editor'}" data-tab="editor">\u270F\uFE0F ${this._lang === 'pl' ? 'Edytor' : 'Editor'}</button>
-        <button class="tab-btn ${this.currentTab === 'list' ? 'active' : ''}" aria-pressed="${this.currentTab === 'list'}" data-tab="list">\u{1F4CB} ${this._lang === 'pl' ? 'Zdania' : 'Sentences'}</button>
-        <button class="tab-btn ${this.currentTab === 'test' ? 'active' : ''}" aria-pressed="${this.currentTab === 'test'}" data-tab="test">\u{1F9EA} ${this._lang === 'pl' ? 'Test' : 'Test'}</button>
-        <button class="tab-btn ${this.currentTab === 'export' ? 'active' : ''}" aria-pressed="${this.currentTab === 'export'}" data-tab="export">\u{1F4E6} ${this._lang === 'pl' ? 'Import/Eksport' : 'Import/Export'}</button>
-        <button class="tab-btn ${this.currentTab === 'actions' ? 'active' : ''}" aria-pressed="${this.currentTab === 'actions'}" data-tab="actions">⚙️ ${this._lang === 'pl' ? 'Własne akcje' : 'Custom Actions'}</button>
+        ${tabs.map(tab => {
+          const label = _SENTENCE_TAB_LABELS[tab];
+          const active = this.currentTab === tab;
+          return `<button class="tab-btn ${active ? 'active' : ''}" aria-pressed="${active}" data-tab="${tab}">${label.icon} ${label[this._lang]}</button>`;
+        }).join('')}
       </div>
 
       ${this._apiError ? `<div class="sentence-read-error" role="alert">
         <p>${this._lang === 'pl' ? 'Nie udało się wczytać zdań' : 'Could not load sentences'}: ${_esc(this._apiError)}</p>
         <button class="btn" id="retry-sentences-btn">${this._lang === 'pl' ? 'Spróbuj ponownie' : 'Retry'}</button>
       </div>` : ''}
+      ${this._sentenceAccessPending ? `<div role="status">${this._lang === 'pl' ? 'Sprawdzanie dostępu…' : 'Checking access…'}</div>` : ''}
       <div class="tab-content active">
-        ${activeTabContent}
+        ${this._renderTabContent()}
       </div>
     `;
 
@@ -2394,9 +2523,22 @@ class HASentenceManager extends HTMLElement {
     }
 
     this.attachEventListeners();
+    if (navScroll !== undefined) this.shadowRoot.querySelector('.tabs').scrollLeft = navScroll;
     _bindResponsiveTabs(this, tabFocus);
     this._updateSentenceReportAvailability();
     this._refreshSentenceReportLocale();
+  }
+
+  // Build only the active tab content.
+  _renderTabContent() {
+    switch (this.currentTab) {
+      case 'ha-sentences': return this._renderHaSentencesTab();
+      case 'editor': return this.renderEditor();
+      case 'list': return this.renderList();
+      case 'test': return this.renderTest();
+      case 'export': return this.renderExport();
+      case 'actions': return this._renderActionsTab();
+    }
   }
 
   _renderHaSentencesTab() {
@@ -2568,7 +2710,7 @@ class HASentenceManager extends HTMLElement {
         <div class="ha-sentences-section">
           <h2>🏠 ${this._lang === 'pl' ? 'Własne zdania HA' : 'HA Custom Sentences'}</h2>
           <p class="section-desc">${this._lang === 'pl' ? 'Niestandardowe komendy głosowe skonfigurowane w Home Assistant.' : 'Custom voice commands configured in Home Assistant.'}</p>
-          ${contentHtml}
+          <div data-sentence-private ${this._sentenceAccessPending && this._haSentences && !Object.hasOwn(this._haSentences, '_sourceFile') ? 'hidden inert' : ''}>${contentHtml}</div>
           <div style="margin-top:20px;padding:16px;background:var(--bento-bg,#f8fafc);border:1px solid var(--bento-border,#e2e8f0);border-radius:10px">
             <h3 style="margin:0 0 8px;font-size:14px">${this._lang === 'pl' ? 'Sterowanie głosowe' : 'Voice Control'}</h3>
             <p style="margin:0 0 8px;font-size:12px;color:var(--bento-text-secondary,#64748B)">${this._lang === 'pl' ? 'Po dodaniu zdań sprawdź wynik przeładowania HA, a następnie przetestuj je w Assist.' : 'After adding sentences, check the HA reload result, then test them in Assist.'}</p>
@@ -2633,7 +2775,7 @@ class HASentenceManager extends HTMLElement {
       }
     }
     if (this._disconnectPending || epoch !== this._dataEpoch) return;
-    await this._reloadFromApi();
+    await this._reloadFromApi({ preserveDrafts: true, refreshGroup: true });
     if (this._disconnectPending || epoch !== this._dataEpoch) return;
     const reloaded = created > 0 ? await this._apiReload() : false;
     if (this._disconnectPending || epoch !== this._dataEpoch) return;
@@ -2665,11 +2807,11 @@ class HASentenceManager extends HTMLElement {
     if (!this._canManageSentences()) return this._sentenceReadOnlyNotice();
     return `
       <div class="tab-panel ${this.currentTab === 'editor' ? 'active' : ''}" data-tab-content="editor">
-        <div class="editor-section">
+        <div class="editor-section" data-sentence-private ${this._sentenceAccessPending && this.editingId !== null ? 'hidden inert' : ''}>
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;flex-wrap:wrap;gap:8px;">
             <h2 style="margin:0;">${this.editingIndex !== null ? (this._lang === 'pl' ? '✏️ Edytuj zdanie' : '✏️ Edit sentence') : (this._lang === 'pl' ? '➕ Nowe zdanie' : '➕ New sentence')}</h2>
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;min-width:0;">
-              <select id="sentence-selector" style="min-width:220px;padding:8px 12px;font-size:13px;border-radius:var(--bento-radius-sm);border:1.5px solid var(--bento-border);background:var(--bento-card);color:var(--bento-text);">
+              <select id="sentence-selector" data-sentence-private ${this._sentenceAccessPending ? 'hidden inert' : ''} style="min-width:220px;padding:8px 12px;font-size:13px;border-radius:var(--bento-radius-sm);border:1.5px solid var(--bento-border);background:var(--bento-card);color:var(--bento-text);">
                 <option value="">${this._lang === 'pl' ? 'Wybierz zdanie do edycji...' : 'Choose a sentence to edit...'}</option>
                 ${this.sentences.map((s, i) => `<option value="${i}">${_esc(s.trigger.substring(0, 50))}${s.trigger.length > 50 ? '...' : ''} [${_esc(s.intent)}]</option>`).join('')}
               </select>
@@ -2735,22 +2877,26 @@ class HASentenceManager extends HTMLElement {
 
   async _retrySentenceReads() {
     const epoch = this._dataEpoch;
-    await this._reloadFromApi();
+    await this._reloadFromApi({ preserveDrafts: true });
     if (this._disconnectPending || epoch !== this._dataEpoch || !this._hass || this._apiError) return;
     await this._loadHaSentences();
   }
 
   renderList() {
     const grouped = this.groupBySentenceIntent();
-    const emptyMessage = this._lang === 'pl'
-      ? (this._canManageSentences() ? 'Brak zdań. Utwórz pierwsze w edytorze.' : 'Brak zdań. Administrator może dodać je w edytorze.')
-      : (this._canManageSentences() ? 'No sentences yet. Create one in the editor!' : 'No sentences yet. An administrator can add them in the editor.');
+    const hasEditor = _configuredSentenceTabs(this.config).includes('editor');
+    let emptyMessage = this._lang === 'pl' ? 'Brak zdań.' : 'No sentences yet.';
+    if (hasEditor) {
+      emptyMessage += this._canManageSentences()
+        ? (this._lang === 'pl' ? ' Utwórz pierwsze w edytorze.' : ' Create one in the editor!')
+        : (this._lang === 'pl' ? ' Administrator może dodać je w edytorze.' : ' An administrator can add them in the editor.');
+    }
     return `
       <div class="tab-panel ${this.currentTab === 'list' ? 'active' : ''}" data-tab-content="list">
         <div class="list-section">
           <h2>${this._lang === 'pl' ? 'Własne zdania' : 'Custom Sentences'}</h2>
           <input type="text" id="search-input" placeholder="${this._lang === 'pl' ? 'Szukaj zdań...' : 'Search sentences...'}" class="search-input">
-          <div class="sentences-list">
+          <div class="sentences-list" data-sentence-private ${this._sentenceAccessPending ? 'hidden inert' : ''}>
             ${this.sentences.length === 0 && !this._apiError ? `<p class="empty-state">${emptyMessage}</p>` : ''}
             ${grouped.map(group => `
               <div class="sentence-group">
@@ -2762,7 +2908,7 @@ class HASentenceManager extends HTMLElement {
                       ${s.response ? `<div class="sentence-response">${this._lang === 'pl' ? 'Odpowiedź:' : 'Response:'} ${_esc(s.response)}</div>` : ''}
                     </div>
                     ${this._canManageSentences() ? `<div class="sentence-actions">
-                      <button class="btn btn-small" data-edit="${this.sentences.indexOf(s)}">${this._lang === 'pl' ? 'Edytuj' : 'Edit'}</button>
+                      ${hasEditor ? `<button class="btn btn-small" data-edit="${this.sentences.indexOf(s)}">${this._lang === 'pl' ? 'Edytuj' : 'Edit'}</button>` : ''}
                       <button class="btn btn-small btn-danger" data-delete="${this.sentences.indexOf(s)}">${this._lang === 'pl' ? 'Usuń' : 'Delete'}</button>
                     </div>` : ''}
                   </div>
@@ -2875,6 +3021,7 @@ class HASentenceManager extends HTMLElement {
   }
 
   renderExport() {
+    if (this._sentenceReadDenied) return `<div role="status">${_esc(this._sentenceReadDeniedMessage())}</div>`;
     return `
       <div class="tab-panel ${this.currentTab === 'export' ? 'active' : ''}" data-tab-content="export">
         <div class="export-section">
@@ -2887,7 +3034,7 @@ class HASentenceManager extends HTMLElement {
             <button type="button" class="btn btn-primary" id="download-sentence-report-btn" ${this._sentenceReportAvailable() ? '' : 'disabled'}>${this._lang === 'pl' ? 'Pobierz raport' : 'Download report'}</button>
           </div>
 
-          <div class="export-container">
+          <div class="export-container" data-sentence-private ${this._sentenceAccessPending ? 'hidden inert' : ''}>
             <h3>${this._lang === 'pl' ? 'Eksport do YAML' : 'Export as YAML'}</h3>
             <p>${this._lang === 'pl' ? 'Lokalny YAML do ponownego importu zawiera pełną treść zdań. Kopiowanie do schowka zachowuje konfigurację.' : 'Local YAML for re-import contains the complete sentence content. Copying to the clipboard preserves configuration.'}</p>
             <textarea id="yaml-output" class="yaml-editor" readonly>${_esc(this.exportAsYaml())}</textarea>
@@ -2955,7 +3102,8 @@ class HASentenceManager extends HTMLElement {
         if (left < navLeft) nav.scrollLeft += left - navLeft;
         else if (right > navRight) nav.scrollLeft += right - navRight;
       });
-      btn.addEventListener('click', e => {
+      btn.addEventListener('click', () => {
+        if (!_configuredSentenceTabs(this.config).includes(btn.dataset.tab)) return;
         this.currentTab = btn.dataset.tab;
         history.replaceState(null, '', location.pathname + '#' + this._toolId + '/' + this.currentTab);
         // Update tab buttons active state without full re-render
@@ -2965,17 +3113,8 @@ class HASentenceManager extends HTMLElement {
           b.setAttribute('aria-pressed', String(active));
         });
         // Update only tab content
-        let tabHtml = '';
-        switch (this.currentTab) {
-          case 'ha-sentences': tabHtml = this._renderHaSentencesTab(); break;
-          case 'editor': tabHtml = this.renderEditor(); break;
-          case 'list': tabHtml = this.renderList(); break;
-          case 'test': tabHtml = this.renderTest(); break;
-          case 'export': tabHtml = this.renderExport(); break;
-          case 'actions': tabHtml = this._renderActionsTab(); break;
-        }
         const tc = this.shadowRoot.querySelector('.tab-content');
-        if (tc) { tc.innerHTML = tabHtml; this._lastHtml = null; }
+        if (tc) { tc.innerHTML = this._renderTabContent(); this._lastHtml = null; }
         this.attachEventListeners();
         _bindResponsiveTabs(this);
         // Auto-detect intents on first visit to HA Sentences tab
@@ -4415,6 +4554,7 @@ ${_RESPONSIVE_CONTROL_CSS}
   connectedCallback() {
     this._disconnectPending = false;
     this._reportDisposed = false;
+    this.ownerDocument.addEventListener('visibilitychange', this._visibilityHandler);
     const parent = this.parentElement;
     if (this._recoverHuiCardHass && !this._hass && parent?.localName === 'hui-card' && parent.isConnected) {
       const current = parent.hass;
@@ -4424,6 +4564,7 @@ ${_RESPONSIVE_CONTROL_CSS}
     }
     this._recoverHuiCardHass = false;
     this._connectedUnderHuiCard = parent?.localName === 'hui-card';
+    this._scheduleSentenceRefresh();
     this._syncSentenceReportState();
     this._updateSentenceReportAvailability();
     if (this.shadowRoot?.querySelector('.card')) _bindResponsiveTabs(this);
@@ -4431,6 +4572,7 @@ ${_RESPONSIVE_CONTROL_CSS}
 
   disconnectedCallback() {
     this._disconnectPending = true;
+    this.ownerDocument.removeEventListener('visibilitychange', this._visibilityHandler);
     this._tabResizeObserver?.disconnect(); this._tabResizeObserver = null; this._tabContainerWidth = null; this.removeAttribute('data-responsive-tabs-observed');
     // A synchronous DOM move reconnects before this checkpoint; real detaches
     // still invalidate the session, while pending continuations are fenced above.
@@ -4451,6 +4593,11 @@ ${_RESPONSIVE_CONTROL_CSS}
 
   _invalidateSession(keepPublicReads = false) {
     this._dataEpoch++;
+    this._invalidateSentenceReads();
+    this._sentenceAccessPending = false;
+    clearInterval(this._sentenceRefreshTimer);
+    this._sentenceRefreshTimer = null;
+    this._sentenceReadDenied = false;
     if (this._sentenceReadsPending) this._sentencesLoaded = false;
     this._sentenceReadsPending = 0;
     clearTimeout(this._detectTimer);
@@ -4540,8 +4687,10 @@ ${_RESPONSIVE_CONTROL_CSS}
 
 
   setActiveTab(tabId) {
+    if (!_configuredSentenceTabs(this.config).includes(tabId) || this.currentTab === tabId) return;
     this.currentTab = tabId;
-    this._render();
+    this.render();
+    this._scheduleInitialSentenceDetection();
   }
 
 }
@@ -4558,6 +4707,7 @@ class HASentenceManagerEditor extends HTMLElement {
         const value = String(this.config[key] ?? (key === 'title' ? 'Sentence Manager' : 'en'));
         if (input && input.value !== value) input.value = value;
       }
+      this._updateTabSettings();
       this._updateLabels();
     }
   }
@@ -4576,11 +4726,44 @@ class HASentenceManagerEditor extends HTMLElement {
       'p': pl ? 'Podstawowa konfiguracja karty. Większość ustawień jest dostępna w interfejsie karty.' : 'Basic card configuration. Most settings are managed within the card interface.',
       '[data-label="title"]': pl ? 'Tytuł:' : 'Title:',
       '[data-label="language"]': pl ? 'Język:' : 'Language:',
+      '[data-label="default_tab"]': pl ? 'Zakładka startowa' : 'Default tab',
+      '[data-label="tabs"]': pl ? 'Widoczne zakładki' : 'Visible tabs',
+      '[data-label="show_help"]': pl ? 'Pokaż pomoc' : 'Show help',
+      '#default_tab option[value=""]': pl ? 'Automatycznie' : 'Automatic',
     };
+    for (const tab of _SENTENCE_TABS) {
+      const label = _SENTENCE_TAB_LABELS[tab][pl ? 'pl' : 'en'];
+      labels[`[data-tab-label="${tab}"]`] = label;
+      labels[`#default_tab option[value="${tab}"]`] = label;
+    }
     for (const [selector, text] of Object.entries(labels)) {
       const label = this.querySelector(selector);
       if (label && label.textContent !== text) label.textContent = text;
     }
+  }
+
+  _updateTabSettings() {
+    const config = this.config || {};
+    const tabs = _configuredSentenceTabs(config);
+    this.querySelector('#show_help').checked = config.show_help !== false;
+    for (const input of this.querySelectorAll('input[data-tab-setting]')) {
+      input.checked = tabs.includes(input.dataset.tabSetting);
+      input.disabled = input.checked && tabs.length === 1;
+    }
+    const select = this.querySelector('#default_tab');
+    for (const option of select.options) {
+      if (!option.value) continue;
+      option.disabled = !tabs.includes(option.value);
+      option.hidden = option.disabled;
+    }
+    select.value = tabs.includes(config.default_tab) ? config.default_tab : '';
+  }
+
+  _emitConfig(config) {
+    this.config = config;
+    this.dispatchEvent(new CustomEvent('config-changed', {
+      detail: { config: { ...config } }, bubbles: true, composed: true,
+    }));
   }
 
   connectedCallback() {
@@ -4603,18 +4786,59 @@ class HASentenceManagerEditor extends HTMLElement {
             <span data-label="language">Language:</span>
             <input type="text" id="language" style="box-sizing:border-box;min-height:44px;min-width:44px;max-width:100%;font:inherit;outline-color:var(--primary-color,#1769aa);outline-width:3px;outline-offset:2px;" placeholder="en" value="${_esc(this.config?.language || 'en')}">
           </label>
+          <fieldset id="tabs" style="margin:12px 0;">
+            <legend data-label="tabs"></legend>
+            ${_SENTENCE_TABS.map(tab => `
+              <label style="display:flex;align-items:center;gap:8px;min-height:44px;">
+                <input type="checkbox" data-tab-setting="${tab}">
+                <span data-tab-label="${tab}"></span>
+              </label>`).join('')}
+          </fieldset>
+          <label style="display:block;margin-bottom:10px;">
+            <span data-label="default_tab"></span>
+            <select id="default_tab" style="min-height:44px;max-width:100%;font:inherit;">
+              <option value=""></option>
+              ${_SENTENCE_TABS.map(tab => `<option value="${tab}"></option>`).join('')}
+            </select>
+          </label>
+          <label style="display:flex;align-items:center;gap:8px;min-height:44px;">
+            <input type="checkbox" id="show_help">
+            <span data-label="show_help"></span>
+          </label>
         </div>
       </div>
     `;
+    this._updateTabSettings();
     this._updateLabels();
     for (const key of ['title', 'language']) {
-      this.querySelector(`#${key}`).addEventListener('input', (event) => {
-        this.config = { ...this.config, [key]: event.target.value };
-        this.dispatchEvent(new CustomEvent('config-changed', {
-          detail: { config: { ...this.config } }, bubbles: true, composed: true,
-        }));
+      this.querySelector(`#${key}`).addEventListener('input', event => {
+        this._emitConfig({ ...this.config, [key]: event.target.value });
       });
     }
+    this.querySelector('#default_tab').addEventListener('change', event => {
+      const config = { ...this.config };
+      const tab = event.target.value;
+      if (_configuredSentenceTabs(config).includes(tab)) config.default_tab = tab;
+      else delete config.default_tab;
+      this._emitConfig(config);
+    });
+    this.querySelector('#tabs').addEventListener('change', event => {
+      const input = event.target;
+      const tab = input.dataset.tabSetting;
+      const current = _configuredSentenceTabs(this.config || {});
+      const tabs = input.checked ? [...new Set([...current, tab])] : current.filter(value => value !== tab);
+      if (!tabs.length) {
+        this._updateTabSettings();
+        return;
+      }
+      const config = { ...this.config, tabs };
+      if (!tabs.includes(config.default_tab)) delete config.default_tab;
+      this._emitConfig(config);
+      this._updateTabSettings();
+    });
+    this.querySelector('#show_help').addEventListener('change', event => {
+      this._emitConfig({ ...this.config, show_help: event.target.checked });
+    });
   }
 
 }

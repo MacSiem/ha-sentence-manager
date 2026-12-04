@@ -108,7 +108,9 @@ test('role change exposes exactly the pre-existing navigation and preserves auth
     if(!native.length)assert.equal(input,null);
     else {assert.ok(input);assert.deepEqual([...input.options].map(o=>o.value),native.map(b=>b.dataset.tab));}
     assert.equal(f.card.shadowRoot.querySelector('#save-btn'),null);
-    assert.equal(f.requests.length,reads);
+    assert.equal(f.requests.length,reads + 1);
+    assert.equal(f.requests.at(-1).type, 'ha_sentence_manager/list');
+    await new Promise(resolve => setImmediate(resolve));
   }finally{f.dom.window.close();}
 });
 

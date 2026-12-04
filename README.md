@@ -59,7 +59,7 @@ If it is absent from your HACS catalog, refresh HACS or add `https://github.com/
 
 If you previously installed v4 as a Lovelace plugin, the integration preserves that existing resource to avoid loading the element twice. To migrate to the bundled card, remove the old `/local/community/ha-sentence-manager/ha-sentence-manager.js` resource entry under *Dashboards → Resources* — it's superseded by the integration-served `/ha_sentence_manager/ha-sentence-manager.js`.
 
-## Upgrade from 5.1.0
+## Upgrade from 5.1.x
 
 Home Assistant 2025.2 or later is required. Back up `custom_sentences/`, including dot-prefixed metadata files, then update the integration through HACS and restart Home Assistant to load the new Python modules. Existing sentence definitions and legacy IDs are retained. Refresh the browser after restart; the owned resource uses a versioned URL. Existing external card resources are preserved and must be migrated explicitly if they still point to an older card.
 
@@ -75,9 +75,11 @@ The server serializes its own executor operations, including writes pending acro
 type: custom:ha-sentence-manager
 ```
 
-No options are required. Optional `show_support: false` hides the administrator support link.
+The visual card editor can select and order the tabs, choose the default tab, and hide the help panel. The corresponding YAML options are `tabs`, `default_tab`, and `show_help`. With the default configuration, the card shows all six tabs and opens **HA Sentences**. If the selected default is hidden, the first enabled tab opens. `show_support: false` hides the administrator support link.
 
-The list searches phrases, intent names and responses. A failed read shows an error with Retry rather than an empty list. Household users can view and export sentences; an administrator creates or changes them.
+The list searches phrases, intent names and responses. A failed read shows an error with Retry rather than an empty list. Household users can view and export saved sentences by default. Under **Settings → Devices & services → HA Sentence Manager → Configure**, an administrator can restrict access to selected household accounts or leave the selection empty for administrator-only access. The card updates after the access changes. Creating, editing, deleting, importing and reloading saved sentences require an administrator.
+
+The **Managed sentence entries** sensor counts saved entries. An entry can contain multiple phrases. The sensor is unavailable while reading fails or household access is restricted. The **Reload sentences** button reloads Assist sentences on demand and requires an administrator.
 
 ## Card tabs
 
