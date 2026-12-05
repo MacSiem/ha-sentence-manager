@@ -2,7 +2,7 @@
 (function() {
 'use strict';
 
-// BEGIN HA TOOLS UI V3 source-sha256=029c06206e55abad9aa09dfcf65bb13027ec24ce6a0bfacc45a938891b27254e
+// BEGIN HA TOOLS UI V3 source-sha256=2c39772dd10de708e6c133b3bfaa4b3466b3298d85989df762ebfdcf249aa3a7
 // HA Tools v3: vendored inside each consumer's own closure, never a window API.
 function createUiV3({ language = 'en' } = {}) {
   const pl = String(language).startsWith('pl');
@@ -15,7 +15,7 @@ function createUiV3({ language = 'en' } = {}) {
     no_data: ['No data', 'Brak danych', '∅'],
   };
   const status = (value) => {
-    const code = typeof value === 'string' && Object.hasOwn(states, value) ? value : 'not_checked';
+    const code = typeof value === 'string' && Object.prototype.hasOwnProperty.call(states, value) ? value : 'not_checked';
     const row = states[code];
     return { code, label: row[pl ? 1 : 0], icon: row[2], countsAsSuccess: code === 'success' };
   };
@@ -979,8 +979,9 @@ button:focus-visible,summary:focus-visible,a:focus-visible,input:focus-visible,s
 .badge,.status-badge,.count-badge,.header-badge,.tag,.chip { white-space:nowrap;flex:0 0 auto; }
 .slot-badge { display:inline-block;white-space:nowrap;flex:0 0 auto;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:middle; }
 .intent-header { flex-wrap:wrap;gap:4px 8px; }
-.intent-name { flex:1 1 12ch;min-width:0;overflow-wrap:anywhere; }
-.sentence-trigger,.intent-group code,.sentence-item code { overflow-wrap:anywhere; }
+.intent-name { flex:1 1 12ch;min-width:0;overflow-wrap:break-word; }
+/* Sentence text wraps between words; only a single overlong token may break. */
+.sentence-trigger,.intent-group code,.sentence-item code { overflow-wrap:break-word;word-break:normal; }
 @container ha-tools-card (width < 280px) {
   .tabs { display:none !important; }
   .ht-tab-picker:not([hidden]) { display:flex;flex-direction:column; }
@@ -990,6 +991,36 @@ button:focus-visible,summary:focus-visible,a:focus-visible,input:focus-visible,s
 :host([data-responsive-tabs-observed]) .ht-tab-picker:not([hidden]) { display:flex;flex-direction:column; }
 `;
 
+// Object.hasOwn needs Safari 15.4+; HA companion apps on older iOS still load cards.
+const _hasOwn = (object, key) => object != null && Object.prototype.hasOwnProperty.call(object, key);
+
+// EN: one/other. PL: one (1), few (2–4, 22–24…, not 12–14), many (0, 5–21, 25…).
+function _countLabel(count, lang, en, pl) {
+  const n = Math.abs(Number(count) || 0);
+  if (lang === 'pl') {
+    if (n === 1) return `${count} ${pl[0]}`;
+    const tens = n % 10, hundreds = n % 100;
+    return `${count} ${tens >= 2 && tens <= 4 && (hundreds < 12 || hundreds > 14) ? pl[1] : pl[2]}`;
+  }
+  return `${count} ${n === 1 ? en[0] : en[1]}`;
+}
+
+// The integration rejects templates Assist could not load; show its reason.
+function _sentenceSaveErrorText(error, lang) {
+  const pl = lang === 'pl';
+  const key = typeof error?.translation_key === 'string' ? error.translation_key : '';
+  if (key === 'blank_sentence') {
+    return pl ? 'Zdanie nie może być puste ani składać się z samych spacji.' : 'Sentences must not be empty or contain only spaces.';
+  }
+  if (key === 'invalid_sentence_template') {
+    const sentence = String(error?.translation_placeholders?.sentence ?? '');
+    return pl
+      ? `„${sentence}” nie jest poprawnym szablonem zdania Assist. Sprawdź, czy każdy nawias otwierający ma nawias zamykający.`
+      : `“${sentence}” is not a valid Assist sentence template. Check that every opening bracket has a matching closing bracket.`;
+  }
+  return error?.message || String(error);
+}
+
 function _friendlyIntent(name, lang) {
   name = String(name ?? "");
   const labels = {
@@ -998,7 +1029,7 @@ function _friendlyIntent(name, lang) {
     HassTurnOff: ['Urządzenie: wyłącz', 'Device: turn off'],
     HassClimateSetTemperature: ['Temperatura: ustaw', 'Temperature: set'],
   };
-  const label = Object.hasOwn(labels, name) ? labels[name][lang === 'pl' ? 0 : 1] : null;
+  const label = _hasOwn(labels, name) ? labels[name][lang === 'pl' ? 0 : 1] : null;
   return label ? `${label} (${name})` : name;
 }
 
@@ -1511,11 +1542,16 @@ class HASentenceManager extends HTMLElement {
   }
 
   _groupHaSentences(items) {
-    const grouped = { language: this.config.language || null, intents: Object.create(null), lists: Object.create(null) };
+    const grouped = { language: null, languages: [], intents: Object.create(null), lists: Object.create(null) };
+    const languages = new Set();
     for (const item of items) {
       const intent = item.intent || 'Unknown';
       (grouped.intents[intent] ||= []).push(...(item.sentences || []));
+      if (typeof item.language === 'string' && item.language) languages.add(item.language);
     }
+    // Label only the languages actually listed, not the configured one.
+    grouped.languages = [...languages].sort();
+    grouped.language = grouped.languages.length === 1 ? grouped.languages[0] : null;
     return Object.keys(grouped.intents).length ? grouped : null;
   }
 
@@ -1532,7 +1568,7 @@ class HASentenceManager extends HTMLElement {
     const wasAccessPending = this._sentenceAccessPending;
     const requestedLanguage = this._currentLanguage;
     const listGeneration = ++this._sentenceListGeneration;
-    const groupAll = (refreshGroup || (background && (this.currentTab === 'ha-sentences' || this._haSentences))) && !Object.hasOwn(this._haSentences || {}, '_sourceFile');
+    const groupAll = (refreshGroup || (background && (this.currentTab === 'ha-sentences' || this._haSentences))) && !_hasOwn(this._haSentences, '_sourceFile');
     const groupGeneration = groupAll ? ++this._sentenceGroupGeneration : null;
     let items;
     try {
@@ -1556,7 +1592,7 @@ class HASentenceManager extends HTMLElement {
       preserveDrafts ? this._renderPreservingDrafts() : this.render();
       return;
     }
-    const applyGroup = groupAll && groupGeneration === this._sentenceGroupGeneration && !Object.hasOwn(this._haSentences || {}, '_sourceFile');
+    const applyGroup = groupAll && groupGeneration === this._sentenceGroupGeneration && !_hasOwn(this._haSentences, '_sourceFile');
     const grouped = applyGroup ? this._groupHaSentences(items) : this._haSentences;
     if (groupAll && this._currentLanguage) items = items.filter(item => item.language === this._currentLanguage);
     const rows = items.map(item => ({
@@ -1617,7 +1653,7 @@ class HASentenceManager extends HTMLElement {
       if (this._disconnectPending || epoch !== this._dataEpoch || groupGeneration !== this._sentenceGroupGeneration || !this._hass) return;
       this._apiError = null;
       this._updateSentenceReadAccess();
-      if (this._haSentences === sourceAtStart || !Object.hasOwn(this._haSentences || {}, '_sourceFile')) this._haSentences = this._groupHaSentences(items || []);
+      if (this._haSentences === sourceAtStart || !_hasOwn(this._haSentences, '_sourceFile')) this._haSentences = this._groupHaSentences(items || []);
     } catch (e) {
       if (this._disconnectPending || epoch !== this._dataEpoch || groupGeneration !== this._sentenceGroupGeneration || !this._hass) return;
       this._updateSentenceReadAccess(e);
@@ -2330,7 +2366,7 @@ class HASentenceManager extends HTMLElement {
     } catch (e) {
       if (this._disconnectPending || epoch !== this._dataEpoch) return;
       console.warn('[ha-sentence-manager] saveSentence failed', e);
-      this.showNotification(`${this._lang === 'pl' ? 'Zapis nie powiódł się' : 'Save failed'}: ${e.message || e}`, 'error');
+      this.showNotification(`${this._lang === 'pl' ? 'Zapis nie powiódł się' : 'Save failed'}: ${_sentenceSaveErrorText(e, this._lang)}`, 'error');
       return;
     }
 
@@ -2559,6 +2595,14 @@ class HASentenceManager extends HTMLElement {
     }
   }
 
+  _haSentencesLanguageLabel(haData, fallback) {
+    const pl = this._lang === 'pl';
+    const listed = Array.isArray(haData?.languages) ? haData.languages : null;
+    if (listed && listed.length > 1) return `${pl ? 'Języki:' : 'Languages:'} ${_esc(listed.join(', '))}`;
+    const language = listed ? listed[0] : haData?.language || fallback;
+    return language ? `${pl ? 'Język:' : 'Language:'} ${_esc(language)}` : '';
+  }
+
   _renderHaSentencesTab() {
     const lang = this.config.language || 'pl';
     const isActive = this.currentTab === 'ha-sentences';
@@ -2608,7 +2652,7 @@ class HASentenceManager extends HTMLElement {
             </div>
             <div class="stat-card">
               <div class="stat-value">${lists.length}</div>
-              <div class="stat-label">List</div>
+              <div class="stat-label">${this._lang === 'pl' ? 'List' : 'Lists'}</div>
             </div>
             <div class="stat-card">
               <div class="stat-value">${categoryEntries.length}</div>
@@ -2616,7 +2660,7 @@ class HASentenceManager extends HTMLElement {
             </div>
           </div>
           <p style="font-size:11px;color:var(--bento-text-muted);margin-top:8px;">
-            ℹ️ ${haData._detectedViaAPI ? (this._lang === 'pl' ? 'Wykryte przez Conversation API' : 'Detected via Conversation API') : (this._lang === 'pl' ? 'Język:' : 'Language:') + ` ${_esc(haData.language || lang)}`}
+            ℹ️ ${haData._detectedViaAPI ? (this._lang === 'pl' ? 'Wykryte przez Conversation API' : 'Detected via Conversation API') : this._haSentencesLanguageLabel(haData, lang)}
             ${haData._sourceFile ? ` \u2022 Plik: ${_esc(haData._sourceFile)}` : ''}
           </p>
         </div>
@@ -2624,13 +2668,13 @@ class HASentenceManager extends HTMLElement {
           ${categoryEntries.map(([cat, catIntents]) => `
             <div class="category-section" style="margin-bottom:20px;">
               <h3 class="category-header" style="font-size:15px;margin-bottom:10px;padding-bottom:6px;border-bottom:1px solid var(--bento-border);">${_esc(cat)}
-                <span style="font-size:11px;color:var(--bento-text-muted);font-weight:400;margin-left:8px;">${catIntents.length} ${this._lang === 'pl' ? (catIntents.length === 1 ? 'intent' : 'intentów') : (catIntents.length === 1 ? 'intent' : 'intents')}</span>
+                <span style="font-size:11px;color:var(--bento-text-muted);font-weight:400;margin-left:8px;">${_countLabel(catIntents.length, this._lang, ['intent', 'intents'], ['intent', 'intenty', 'intentów'])}</span>
               </h3>
               ${catIntents.map(([name, sentences]) => `
                 <div class="intent-group">
                   <button type="button" class="intent-header" aria-expanded="${!this._collapsedIntents.has(name)}" style="cursor:pointer;width:100%;text-align:start;" data-toggle-intent="${_esc(name)}">
                     <span class="intent-name">${_esc(_friendlyIntent(name, this._lang))}</span>
-                    <span class="badge badge-info">${sentences.length} ${this._lang === 'pl' ? 'zdań' : 'sentences'}</span>
+                    <span class="badge badge-info">${_countLabel(sentences.length, this._lang, ['sentence', 'sentences'], ['zdanie', 'zdania', 'zdań'])}</span>
                     <span class="toggle-arrow" style="margin-left:auto;font-size:12px;color:var(--bento-text-muted);">${this._collapsedIntents.has(name) ? '\u25B6' : '\u25BC'}</span>
                   </button>
                   <div class="intent-sentences" data-intent-body="${_esc(name)}"${this._collapsedIntents.has(name) ? ' style="display:none"' : ''}>
@@ -2643,13 +2687,13 @@ class HASentenceManager extends HTMLElement {
           ${lists.length > 0 ? `
             <div class="category-section" style="margin-bottom:20px;">
               <h3 class="category-header" style="font-size:15px;margin-bottom:10px;padding-bottom:6px;border-bottom:1px solid var(--bento-border);">📖 ${this._lang === 'pl' ? 'Listy slotów' : 'Slot Lists'}
-                <span style="font-size:11px;color:var(--bento-text-muted);font-weight:400;margin-left:8px;">${lists.length} list</span>
+                <span style="font-size:11px;color:var(--bento-text-muted);font-weight:400;margin-left:8px;">${_countLabel(lists.length, this._lang, ['list', 'lists'], ['lista', 'listy', 'list'])}</span>
               </h3>
               ${lists.map(([name, values]) => `
                 <div class="intent-group">
                   <div class="intent-header">
                     <span class="intent-name">{${_esc(name)}}</span>
-                    <span class="badge badge-info">${values.length} ${this._lang === 'pl' ? 'wartości' : 'values'}</span>
+                    <span class="badge badge-info">${_countLabel(values.length, this._lang, ['value', 'values'], ['wartość', 'wartości', 'wartości'])}</span>
                   </div>
                   <div class="slot-values">
                     ${values.map(v => {
@@ -2730,7 +2774,7 @@ class HASentenceManager extends HTMLElement {
         <div class="ha-sentences-section">
           <h2>🏠 ${this._lang === 'pl' ? 'Własne zdania HA' : 'HA Custom Sentences'}</h2>
           <p class="section-desc">${this._lang === 'pl' ? 'Niestandardowe komendy głosowe skonfigurowane w Home Assistant.' : 'Custom voice commands configured in Home Assistant.'}</p>
-          <div data-sentence-private ${this._sentenceAccessPending && this._haSentences && !Object.hasOwn(this._haSentences, '_sourceFile') ? 'hidden inert' : ''}>${contentHtml}</div>
+          <div data-sentence-private ${this._sentenceAccessPending && this._haSentences && !_hasOwn(this._haSentences, '_sourceFile') ? 'hidden inert' : ''}>${contentHtml}</div>
           <div style="margin-top:20px;padding:16px;background:var(--bento-bg,#f8fafc);border:1px solid var(--bento-border,#e2e8f0);border-radius:10px">
             <h3 style="margin:0 0 8px;font-size:14px">${this._lang === 'pl' ? 'Sterowanie głosowe' : 'Voice Control'}</h3>
             <p style="margin:0 0 8px;font-size:12px;color:var(--bento-text-secondary,#64748B)">${this._lang === 'pl' ? 'Po dodaniu zdań sprawdź wynik przeładowania HA, a następnie przetestuj je w Assist.' : 'After adding sentences, check the HA reload result, then test them in Assist.'}</p>
@@ -3560,14 +3604,21 @@ canvas {
 /* ===== HA Sentences Tab ===== */
 .ha-sentences-section { padding: 16px; }
 .section-desc { font-size: 13px; color: var(--bento-text-secondary); margin-bottom: 16px; }
-.stats-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 12px; margin-bottom: 20px; }
+.stats-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 128px), 1fr)); gap: 12px; margin-bottom: 20px; }
+/* Stat labels are single words: give each column room so they never break mid-word. */
+.stats-row .stat-card { min-width: 0; }
+.stats-row .stat-label { letter-spacing: 0.02em; overflow-wrap: break-word; word-break: normal; hyphens: manual; }
+@container ha-tools-card (width < 360px) {
+  .stats-row { gap: 8px; }
+  .stats-row .stat-card { padding: 12px !important; }
+}
 .ha-sentences-detail { margin-top: 16px; }
 .intent-group { background: var(--bento-bg); border: 1px solid var(--bento-border); border-radius: var(--bento-radius-sm); padding: 12px; margin-bottom: 10px; }
 .intent-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .intent-name { font-weight: 600; font-size: 14px; color: var(--bento-primary); }
 .intent-sentences { display: flex; flex-direction: column; gap: 4px; }
 .ha-sentence-item { padding: 4px 8px; background: var(--bento-card); border-radius: var(--bento-radius-xs); border: 1px solid var(--bento-border); }
-.ha-sentence-item code { font-size: 12px; color: var(--bento-text); word-break: break-all; }
+.ha-sentence-item code { font-size: 12px; color: var(--bento-text); overflow-wrap: break-word; word-break: normal; }
 .slot-values { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 0; }
 .slot-badge { padding: 3px 8px; background: var(--bento-primary-light); color: var(--bento-primary); border-radius: 12px; font-size: 11px; font-weight: 500; }
 .info-card { background: var(--bento-primary-light); border: 1px solid rgba(59, 130, 246, 0.2); border-radius: var(--bento-radius-sm); padding: 16px; }

@@ -26,7 +26,7 @@ from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant
 
 from .const import DOMAIN
-from .storage import SentenceConflictError, SentenceStorage
+from .storage import InvalidSentenceError, SentenceConflictError, SentenceStorage
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -46,6 +46,23 @@ def all_household_can_read(entry: ConfigEntry) -> bool:
 def _storage(hass: HomeAssistant) -> SentenceStorage:
     """Return the storage instance registered by ``async_setup_entry``."""
     return hass.data[DOMAIN]["storage"]
+
+
+def _send_invalid(
+    connection: websocket_api.ActiveConnection, msg_id: int, err: ValueError
+) -> None:
+    """Report a rejected row; template errors carry a translation key."""
+    if isinstance(err, InvalidSentenceError):
+        connection.send_error(
+            msg_id,
+            "invalid_payload",
+            str(err),
+            translation_key=err.translation_key,
+            translation_domain=DOMAIN,
+            translation_placeholders=err.placeholders,
+        )
+        return
+    connection.send_error(msg_id, "invalid_payload", str(err))
 
 
 async def _async_require_read(
@@ -137,7 +154,7 @@ async def _ws_create(
             payload, context=connection.context(msg)
         )
     except ValueError as err:
-        connection.send_error(msg["id"], "invalid_payload", str(err))
+        _send_invalid(connection, msg["id"], err)
         return
     except Exception as err:  # noqa: BLE001
         _LOGGER.exception("create failed: %s", err)
@@ -171,6 +188,9 @@ async def _ws_update(
         )
     except SentenceConflictError as err:
         connection.send_error(msg["id"], "conflict", str(err))
+        return
+    except InvalidSentenceError as err:
+        _send_invalid(connection, msg["id"], err)
         return
     except Exception as err:  # noqa: BLE001
         _LOGGER.exception("update failed: %s", err)

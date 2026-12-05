@@ -143,6 +143,12 @@
     },
     "sentence_conflict": {
       "message": "The sentence file changed since it was read. List the sentences again and retry."
+    },
+    "blank_sentence": {
+      "message": "Sentences must not be empty or contain only spaces."
+    },
+    "invalid_sentence_template": {
+      "message": "“{sentence}” is not a valid Assist sentence template. Check that every opening bracket has a matching closing bracket."
     }
   }
 }

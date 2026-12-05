@@ -3,8 +3,8 @@
   "entrypoint": "custom_components/ha_sentence_manager/www/ha-sentence-manager.js",
   "files": {
     "shared/ha-tools-ui.js": {
-      "sourceSha256": "029c06206e55abad9aa09dfcf65bb13027ec24ce6a0bfacc45a938891b27254e",
-      "runtimeSha256": "96ecfe3ddf6f8eddaaf06c51ba9b5f9059e46d2dfdf132359579c1730e90e140"
+      "sourceSha256": "2c39772dd10de708e6c133b3bfaa4b3466b3298d85989df762ebfdcf249aa3a7",
+      "runtimeSha256": "7f537c3c39cf3413c636c73bc0a02e5fb8f1bcd720809635196780b2008cc693"
     },
     "shared/ha-tools-export.js": {
       "sourceSha256": "bae4197cb254a7e24affbf90f029833127c5ba09b5b96f876a6fd8112f816a3d",

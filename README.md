@@ -108,6 +108,8 @@ All services are administrator-only when a user calls them; automations and scri
 
 Slot values are text; quote numbers in YAML (`level: "50"`).
 
+Every sentence is checked with the same template parser Assist uses before anything is saved. An empty sentence or a template with an unclosed `(`, `[`, `{` or `<` is rejected with an error (`blank_sentence` or `invalid_sentence_template`) and the file is left unchanged, so one bad phrase cannot stop Assist from understanding the other sentences in that language. The card shows the same message in English or Polish. Sentences that are already in a file are not rechecked.
+
 | Entity (default English ID) | Description |
 |---|---|
 | `sensor.ha_sentence_manager_managed_sentence_entries` | Number of saved entries. |
@@ -192,6 +194,8 @@ Consumed by the bundled card; useful if you're scripting against it directly.
 | `ha_sentence_manager/update` | Admin | Patches `sentences` / `slots` / `response` on `sentence_id` via `patch`, with the last-read `revision`; returns `{ok}`. |
 | `ha_sentence_manager/delete` | Admin | Removes `sentence_id` using the last-read `revision` (and its file, if it was the last entry); returns `{ok}`. |
 | `ha_sentence_manager/reload` | Admin | Calls `conversation.reload`; returns `{ok: true}` when the request completes without an exception, or a WebSocket error if it fails. This does not verify Assist recognition. |
+
+Create and update reject an empty or unparsable sentence template with the `invalid_payload` error code; the error carries `translation_key` (`blank_sentence` or `invalid_sentence_template`) and the offending sentence in `translation_placeholders`.
 
 A persisted entry becomes a plain HA `custom_sentences` YAML file — for example, `ha_sentence_manager/create` with `{language: "en", intent: "HassLightSet", sentences: ["Turn on the {area} lights"], slots: {area: "string"}, response: "default"}` is written to `custom_sentences/en/ha_sentence_manager_HassLightSet.yaml` as:
 

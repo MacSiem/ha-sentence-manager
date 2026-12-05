@@ -34,7 +34,12 @@ from .const import (
     SERVICE_RELOAD,
     SERVICE_UPDATE,
 )
-from .storage import SentenceConflictError, SentenceStorage
+from .storage import (
+    InvalidSentenceError,
+    SentenceConflictError,
+    SentenceStorage,
+    validate_sentence_templates,
+)
 from .websocket_api import SENTENCE_CREATE_FIELDS
 
 ATTR_RELOAD = "reload"
@@ -101,6 +106,12 @@ def _not_found(sentence_id: str) -> ServiceValidationError:
 
 
 def _invalid(err: Exception) -> ServiceValidationError:
+    if isinstance(err, InvalidSentenceError):
+        return ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key=err.translation_key,
+            translation_placeholders=err.placeholders,
+        )
     return ServiceValidationError(
         translation_domain=DOMAIN,
         translation_key="invalid_sentence",
@@ -167,8 +178,11 @@ def async_register_services(hass: HomeAssistant) -> None:
             for key in ("sentences", "slots", "response")
             if key in call.data
         }
-        if "sentences" in patch and not any(str(s).strip() for s in patch["sentences"]):
-            raise _invalid(ValueError("sentences must not be empty"))
+        if "sentences" in patch:
+            try:
+                validate_sentence_templates(patch["sentences"])
+            except InvalidSentenceError as err:
+                raise _invalid(err) from err
         try:
             revision = await _async_current_revision(
                 storage, sentence_id, call.data.get(ATTR_REVISION)

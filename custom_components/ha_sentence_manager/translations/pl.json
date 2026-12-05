@@ -143,6 +143,12 @@
     },
     "sentence_conflict": {
       "message": "Plik zdań zmienił się od ostatniego odczytu. Pobierz listę zdań ponownie i spróbuj jeszcze raz."
+    },
+    "blank_sentence": {
+      "message": "Zdanie nie może być puste ani składać się z samych spacji."
+    },
+    "invalid_sentence_template": {
+      "message": "„{sentence}” nie jest poprawnym szablonem zdania Assist. Sprawdź, czy każdy nawias otwierający ma nawias zamykający."
     }
   }
 }

@@ -477,5 +477,65 @@ class CompleteCountSourceTests(unittest.TestCase):
                 storage._list_all_sync(None, require_complete=True)
 
 
+class SentenceTemplateValidationTests(unittest.TestCase):
+    """One unloadable template breaks every Assist request in its language."""
+
+    INVALID = ["   ", "", "turn on (qa lamp", "turn on [qa", "{", "qa )", "()"]
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.storage = SentenceStorage(hass=_FakeHass(self._tmp.name))
+
+    def _files(self) -> list[str]:
+        return sorted(str(p.relative_to(self._tmp.name)) for p in Path(self._tmp.name).rglob("*") if p.is_file())
+
+    def test_blank_and_unbalanced_templates_are_rejected_before_any_write(self) -> None:
+        for text in self.INVALID:
+            with self.subTest(text=text):
+                with self.assertRaises(storage_module.InvalidSentenceError) as err:
+                    self.storage._create_sync("en", "HassTurnOn", [text], {}, "", "en:HassTurnOn:v2_aaaaaaaa")
+                expected = "blank_sentence" if not text.strip() else "invalid_sentence_template"
+                self.assertEqual(expected, err.exception.translation_key)
+                self.assertIsInstance(err.exception, ValueError)
+                self.assertEqual([], self._files())
+
+    def test_valid_sibling_does_not_admit_an_invalid_template(self) -> None:
+        with self.assertRaises(storage_module.InvalidSentenceError):
+            self.storage._create_sync("en", "HassTurnOn", ["turn on {name}", "  "], {}, "", "en:HassTurnOn:v2_aaaaaaaa")
+        self.assertEqual([], self._files())
+
+    def test_valid_templates_still_save(self) -> None:
+        sentences = ["turn on [the] (qa|test) lamp", "set {name} to {brightness}%", "a \\( b"]
+        self.storage._create_sync("en", "HassTurnOn", sentences, {}, "", "en:HassTurnOn:v2_aaaaaaaa")
+        row, = self.storage._list_all_sync("en")
+        self.assertEqual(sentences, row["sentences"])
+
+    def test_update_rejects_blank_or_unbalanced_and_keeps_the_file(self) -> None:
+        sid = "en:HassTurnOn:v2_aaaaaaaa"
+        self.storage._create_sync("en", "HassTurnOn", ["turn on qa"], {}, "", sid)
+        path = Path(self.storage._path_for("en", "HassTurnOn"))
+        before = path.read_bytes()
+        revision = self.storage._list_all_sync("en")[0]["revision"]
+        for sentences in (["  "], ["turn on qa", " "], ["turn on (qa"], ["{"]):
+            with self.subTest(sentences=sentences):
+                with self.assertRaises(storage_module.InvalidSentenceError):
+                    self.storage._update_sync("en", "HassTurnOn", sid, {"sentences": sentences}, revision)
+                self.assertEqual(before, path.read_bytes())
+
+    def test_error_message_names_the_template_without_unbounded_text(self) -> None:
+        err = storage_module.InvalidSentenceError("invalid_sentence_template", "x" * 200)
+        self.assertLessEqual(len(err.placeholders["sentence"]), 80)
+        self.assertEqual({}, storage_module.InvalidSentenceError("blank_sentence").placeholders)
+
+    def test_fallback_check_matches_hassil_on_reported_cases(self) -> None:
+        with mock.patch.object(storage_module, "_hassil_parse_sentence", None):
+            for text in self.INVALID[2:]:
+                with self.subTest(text=text), self.assertRaises(storage_module.InvalidSentenceError):
+                    storage_module.validate_sentence_templates([text])
+            self.assertEqual(["turn on [the] (qa|test) {name}"],
+                             storage_module.validate_sentence_templates(["turn on [the] (qa|test) {name}"]))
+
+
 if __name__ == "__main__":
     unittest.main()

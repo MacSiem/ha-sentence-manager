@@ -12,6 +12,10 @@
 - Keep the loaded HA sentences and collapsed intent sections in place while the list refreshes.
 - Follow theme changes without re-reading styles on every Home Assistant update.
 - Wrap long text between words in narrow cards and keep count badges on one line.
+- Reject empty sentences and sentence templates with unclosed brackets instead of saving them, so one bad phrase no longer stops Assist from understanding every sentence in that language. The editor shows the reason in English or Polish.
+- Keep HA sentences readable in narrow cards: phrases wrap between words and the summary labels no longer split mid-word.
+- Use correct singular and Polish plural forms for sentence, intent, list and value counts, and show the languages actually listed on the HA Sentences tab.
+- Support older Safari and iOS companion app versions that lack a recent JavaScript helper.
 
 ## 5.1.1 (2026-11-27)
 

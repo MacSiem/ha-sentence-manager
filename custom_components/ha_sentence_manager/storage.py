@@ -45,6 +45,11 @@ if TYPE_CHECKING:
 
 from .const import CUSTOM_SENTENCES_DIR_NAME, DOMAIN, FILE_PREFIX
 
+try:  # Home Assistant's conversation integration (a dependency) ships hassil.
+    from hassil.parse_expression import parse_sentence as _hassil_parse_sentence
+except ImportError:  # pragma: no cover - pure-python unit tests without hassil
+    _hassil_parse_sentence = None
+
 _LOGGER = logging.getLogger(__name__)
 
 _META_FILE_PREFIX = "."
@@ -53,6 +58,79 @@ _ANY_REVISION = object()
 
 class SentenceConflictError(RuntimeError):
     """The YAML file changed since the card last read it."""
+
+
+class InvalidSentenceError(ValueError):
+    """A sentence template that Assist could not load; nothing is written.
+
+    ``translation_key`` names the entry in ``translations/*.json`` →
+    ``exceptions``; ``placeholders`` fill it. The card maps the same key.
+    """
+
+    def __init__(self, translation_key: str, sentence: str = "", detail: str = "") -> None:
+        self.translation_key = translation_key
+        shown = sentence if len(sentence) <= 80 else sentence[:79] + "…"
+        self.placeholders = {} if translation_key == "blank_sentence" else {"sentence": shown}
+        if translation_key == "blank_sentence":
+            message = "Sentences must not be empty or contain only spaces"
+        else:
+            message = (
+                f'"{shown}" is not a valid Assist sentence template; check that every '
+                "(, [, { and < has a matching ), ], } and >"
+            )
+        if detail:
+            message = f"{message} ({detail})"
+        super().__init__(message)
+
+
+_TEMPLATE_PAIRS = {"(": ")", "[": "]", "{": "}", "<": ">"}
+
+
+def _fallback_check_template(text: str) -> None:
+    """Bracket check used only when hassil cannot be imported."""
+    stack: list[tuple[str, int]] = []
+    escaped = False
+    for index, char in enumerate(text):
+        if escaped:
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif char in _TEMPLATE_PAIRS:
+            stack.append((char, index))
+        elif char in _TEMPLATE_PAIRS.values():
+            if not stack or _TEMPLATE_PAIRS[stack[-1][0]] != char:
+                raise ValueError(f"unexpected {char!r}")
+            opener, start = stack.pop()
+            if not text[start + 1 : index].strip():
+                raise ValueError(f"empty {opener}{char}")
+    if stack:
+        raise ValueError(f"missing {_TEMPLATE_PAIRS[stack[-1][0]]!r}")
+
+
+def validate_sentence_templates(sentences: Any) -> list[str]:
+    """Return the sentences as strings or raise :class:`InvalidSentenceError`.
+
+    Home Assistant loads every file in ``custom_sentences/<lang>/`` together;
+    one blank or unparsable template stops all Assist requests in that
+    language. Validation uses hassil's own parser, as the conversation agent
+    does, so callers must run it before anything is written.
+    """
+    if not isinstance(sentences, (list, tuple)) or not sentences:
+        raise InvalidSentenceError("blank_sentence")
+    result = [str(sentence) for sentence in sentences]
+    for text in result:
+        if not text.strip():
+            raise InvalidSentenceError("blank_sentence")
+        try:
+            if _hassil_parse_sentence is not None:
+                _hassil_parse_sentence(text, keep_text=True)
+            else:
+                _fallback_check_template(text)
+        except Exception as err:  # noqa: BLE001 - hassil raises several types
+            raise InvalidSentenceError(
+                "invalid_sentence_template", text.strip(), str(err) or type(err).__name__
+            ) from err
+    return result
 
 
 def _serialized_io(method):
@@ -550,6 +628,7 @@ class SentenceStorage:
         response: str,
         sentence_id: str,
     ) -> None:
+        sentences = validate_sentence_templates(sentences)
         path = self._path_for(language, intent)
         loaded, revision = self._load_with_revision(path)
         loaded = loaded or {"language": language, "intents": {}}
@@ -579,6 +658,9 @@ class SentenceStorage:
         patch: dict[str, Any],
         expected_revision: str,
     ) -> bool:
+        new_sentences = (
+            validate_sentence_templates(patch["sentences"]) if "sentences" in patch else None
+        )
         path = self._path_for(language, intent)
         loaded, revision = self._load_with_revision(path)
         if not loaded:
@@ -595,16 +677,7 @@ class SentenceStorage:
         for idx, entry in enumerate(data):
             if not isinstance(entry, dict) or aligned[idx] != sentence_id:
                 continue
-            if "sentences" in patch:
-                new_sentences = [str(s) for s in patch["sentences"] if str(s).strip()]
-                if not new_sentences:
-                    _LOGGER.warning(
-                        "update: refusing to set empty sentences list on %s",
-                        sentence_id,
-                    )
-                    if dirty:
-                        self._dump_meta(meta_path, aligned)
-                    return False
+            if new_sentences is not None:
                 entry["sentences"] = new_sentences
             if "slots" in patch:
                 entry["slots"] = {
