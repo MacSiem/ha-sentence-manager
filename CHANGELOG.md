@@ -1,6 +1,6 @@
 # Changelog
 
-## 5.3.0 (Unreleased)
+## 5.3.0 (2026-12-05)
 
 - Configure the visible tabs, the default tab and the help panel in the visual card editor.
 - Let administrators restrict who can view and export managed sentences. Existing dashboards retain household read access by default.
