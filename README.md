@@ -1,6 +1,6 @@
 # HA Sentence Manager
 
-![HA Sentence Manager](banner.png)
+![Sentence Manager — Assist sentences in one place](banner.png)
 
 Manage Home Assistant Assist custom sentences (intents, slots, responses) from a Lovelace card. Sentences are persisted server-side in Home Assistant's official `custom_sentences/<language>/` directory by a bundled Python integration — not in browser storage.
 
