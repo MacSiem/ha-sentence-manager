@@ -54,13 +54,13 @@ test('failed HA sentence read shows an error, then a successful retry clears it'
   } finally {dom.window.close();}
 });
 
-test('Assist error response is displayed as a failed test',async()=>{
+test('Assist no-match result is displayed as a failed test',async()=>{
   const {dom,card,hass}=fixture();
   try {
-    hass.callWS=async()=>({response:{response_type:'error',speech:{plain:{speech:'No matching intent'}},data:{code:'no_intent_match'}}});
+    hass.callWS=async()=>({results:[null]});
     await card._testSentenceHA('qa unmatched phrase');
     assert.equal(card._testResultHA.success,false);
-    assert.equal(card._testResultHA.responseType,'error');
+    assert.equal(card._testResultHA.outcome,'no_match');
   } finally {dom.window.close();}
 });
 

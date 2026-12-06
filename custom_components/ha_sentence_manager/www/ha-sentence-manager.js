@@ -1,4 +1,4 @@
-/* HA Tools split — ha-sentence-manager v5.3.0 — uses ha_sentence_manager integration via WS API */
+/* HA Tools split — ha-sentence-manager v5.3.1 — uses ha_sentence_manager integration via WS API */
 (function() {
 'use strict';
 
@@ -1306,7 +1306,7 @@ class HASentenceManager extends HTMLElement {
         helpEditor: 'Editor — tworzysz zdania (sentences), które HA rozpoznaje jako komendy głosowe.',
         helpSyntax: 'Składnia: użyj [opcja1|opcja2] dla alternatyw, {slot_name} dla zmiennych.',
         helpIntent: 'Intent — nazwa akcji (np. TurnOnLight). HA mapuje intent na automatyzację.',
-        helpTest: 'Test — testuj zdania w zakładce Test — wyślij tekst do Conversation API.',
+        helpTest: 'Test — sprawdź w zakładce Test, do którego intentu pasuje zdanie; nic nie jest wykonywane.',
         helpImportExport: 'Import/Export — eksportuj do YAML, importuj wklejony YAML.',
         helpExample: '[włącz|zapal] [światło|lampę] w {room}',
         detectViaAPI: 'Wykryte przez Conversation API',
@@ -1335,7 +1335,7 @@ class HASentenceManager extends HTMLElement {
         inputLabel: 'Wejście:',
         responseLabel: 'Odpowiedź HA:',
         errorLabel: 'Błąd:',
-        testDirectly: 'Testuj zdania bezpośrednio przez Home Assistant Conversation API.',
+        testDirectly: 'Sprawdź, do którego intentu Home Assistant dopasuje zdanie, bez jego wykonywania.',
         enterVoiceCommand: 'Wpisz komendę głosową...',
         quickTest: 'Szybki test:',
         quickTestLight: 'światło',
@@ -1377,7 +1377,7 @@ class HASentenceManager extends HTMLElement {
         helpEditor: 'Editor — you create sentences that HA recognizes as voice commands.',
         helpSyntax: 'Syntax: use [option1|option2] for alternatives, {slot_name} for variables.',
         helpIntent: 'Intent — the action name (e.g., TurnOnLight). HA maps the intent to automation.',
-        helpTest: 'Test — test sentences in the Test tab — send text to Conversation API.',
+        helpTest: 'Test — check in the Test tab which intent a sentence matches; nothing is executed.',
         helpImportExport: 'Import/Export — export to YAML, import pasted YAML.',
         helpExample: '[turn on|light] [light|lamp] in {room}',
         detectViaAPI: 'Detected via Conversation API',
@@ -1406,7 +1406,7 @@ class HASentenceManager extends HTMLElement {
         inputLabel: 'Input:',
         responseLabel: 'HA Response:',
         errorLabel: 'Error:',
-        testDirectly: 'Test sentences directly via Home Assistant Conversation API.',
+        testDirectly: 'Check which intent Home Assistant matches a sentence to, without running it.',
         enterVoiceCommand: 'Enter voice command...',
         quickTest: 'Quick test:',
         quickTestLight: 'light on',
@@ -1730,8 +1730,11 @@ class HASentenceManager extends HTMLElement {
     return result;
   }
 
-  // Detect available intents by testing known sentences
-  // Test sentence via HA Conversation API
+  // Test a sentence WITHOUT running it. `conversation/process` executes the
+  // matched intent in the home (lights, locks, covers...), so the Test tab only
+  // asks Home Assistant's built-in Assist debug command which intent, slots and
+  // sentence template match. If Home Assistant lacks that command the test is
+  // refused; it never falls back to an executing call.
   async _testSentenceHA(text) {
     if (!this._hass || typeof text !== 'string' || !text.trim() || this._testLoading) return;
     const epoch = this._dataEpoch;
@@ -1742,42 +1745,57 @@ class HASentenceManager extends HTMLElement {
     this.render();
     try {
       const lang = this.config.language || this._hass.config?.language || 'en';
-      const result = await this._hass.callWS({ type: 'conversation/process', text: text.trim(), language: lang, agent_id: 'conversation.home_assistant' });
+      const result = await this._hass.callWS({ type: 'conversation/agent/homeassistant/debug', sentences: [text.trim()], language: lang });
       this._syncSentenceReportState();
       if (this._disconnectPending || epoch !== this._dataEpoch || reportEpoch !== this._reportSourceEpoch || !this._hass) return;
-      const response = result?.response;
-      const data = response?.data;
-      const responseType = typeof response?.response_type === 'string' ? response.response_type : 'unknown';
-      let status = 'unconfirmed';
-      if (responseType === 'error') status = 'error';
-      else if (['action_done', 'query_answer'].includes(responseType) && data && Array.isArray(data.success) && Array.isArray(data.failed)) {
-        const validTarget = target => target && typeof target === 'object' && typeof target.name === 'string' && typeof target.type === 'string';
-        if (data.success.every(validTarget) && data.failed.every(validTarget)) {
-          status = data.failed.length ? (data.success.length ? 'partial' : 'error') : 'success';
-        }
-      }
-      const speech = response?.speech?.plain?.speech;
-      this._testResultHA = {
-        status, success: status === 'success', input: text,
-        response: typeof speech === 'string' ? speech : '', responseType,
-        conversationId: typeof result?.conversation_id === 'string' ? result.conversation_id : null,
-        data: data && typeof data === 'object' && !Array.isArray(data) ? data : null,
-      };
+      this._testResultHA = this._parseSentenceMatch(result, text);
     } catch (e) {
       this._syncSentenceReportState();
       if (this._disconnectPending || epoch !== this._dataEpoch || reportEpoch !== this._reportSourceEpoch || !this._hass) return;
-      this._testResultHA = { status: 'error', success: false, input: text, error: this._lang === 'pl' ? 'Nie otrzymano prawidłowej odpowiedzi z HA.' : 'No valid response was received from HA.' };
+      const unsupported = e?.code === 'unknown_command';
+      this._testResultHA = { status: 'error', success: false, input: text, outcome: unsupported ? 'unsupported' : 'failed', source: 'unknown' };
     }
     this._testLoading = false;
     this.render();
   }
 
+  // Reduce one `conversation/agent/homeassistant/debug` result to the fields
+  // the card shows. HA returns {results: [entry|null]}, one entry per sentence:
+  // null means nothing matched; source 'trigger' is an automation sentence
+  // trigger; otherwise an intent (match=false means the closest intent with
+  // unmatched slots).
+  _parseSentenceMatch(result, input) {
+    const record = value => !!value && typeof value === 'object' && !Array.isArray(value);
+    const scalar = value => typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value)) || typeof value === 'boolean';
+    const show = value => scalar(value) ? String(value) : Array.isArray(value) && value.every(scalar) ? value.join(', ') : null;
+    const pairs = value => record(value) ? Object.entries(value).map(([name, v]) => [name, show(v)]).filter(([, v]) => v !== null) : [];
+    const unreadable = { status: 'unconfirmed', success: false, input, outcome: 'invalid', source: 'unknown' };
+    const results = result?.results;
+    if (!Array.isArray(results) || results.length !== 1) return unreadable;
+    const entry = results[0];
+    if (entry === null) return { status: 'error', success: false, input, outcome: 'no_match', source: 'none' };
+    if (!record(entry) || typeof entry.match !== 'boolean') return unreadable;
+    const source = ['builtin', 'custom', 'trigger'].includes(entry.source) ? entry.source : 'unknown';
+    const template = typeof entry.sentence_template === 'string' ? entry.sentence_template : '';
+    if (source === 'trigger') {
+      return entry.match ? { status: 'success', success: true, input, outcome: 'match', source, template, intent: null, slots: [], targets: [], unmatched: [], file: null } : unreadable;
+    }
+    const intent = typeof entry.intent?.name === 'string' && entry.intent.name ? entry.intent.name : null;
+    if (!intent) return unreadable;
+    const targets = record(entry.targets) ? Object.keys(entry.targets).filter(id => entry.targets[id]?.matched === true) : [];
+    return {
+      status: entry.match ? 'success' : 'partial', success: entry.match, input,
+      outcome: entry.match ? 'match' : 'closest', source, template, intent,
+      slots: pairs(entry.slots), targets, unmatched: pairs(entry.unmatched_slots),
+      file: source === 'custom' && typeof entry.file === 'string' && entry.file ? entry.file : null,
+    };
+  }
+
   async retryTestSentenceHA() {
-    if (!this._hass || this._testLoading || !this._testResultHA || this._testResultHA.status === 'success') return;
-    const previous = this._testResultHA.input;
-    const warning = this._lang === 'pl' ? 'Komenda mogła już zostać wykonana. Ponowienie może powtórzyć działanie. Wysłać ponownie?' : 'The command may already have run. A retry may repeat the action. Send it again?';
-    if (!confirm(warning)) return;
-    await this._testSentenceHA(previous);
+    // Retrying only re-checks the match; nothing runs, so no confirmation is needed.
+    if (!this._hass || this._testLoading || !this._testResultHA || !['unconfirmed', 'error'].includes(this._testResultHA.status) ||
+        !['invalid', 'failed'].includes(this._testResultHA.outcome)) return;
+    await this._testSentenceHA(this._testResultHA.input);
   }
 
   highlightSlots(text) {
@@ -1888,17 +1906,12 @@ class HASentenceManager extends HTMLElement {
       }
     }
     const result = this._testResultHA;
-    if (record(result) && states.includes(result.status) && typeof result.input === 'string' &&
-        typeof result.success === 'boolean' && (result.response === undefined || typeof result.response === 'string')) {
-      const type = ['action_done', 'query_answer', 'error'].includes(result.responseType) ? result.responseType : 'unknown';
+    if (record(result) && states.includes(result.status) && typeof result.input === 'string' && typeof result.success === 'boolean') {
+      // Match-only check: report the state and a controlled match source, never phrases, slots or entities.
+      const source = ['builtin', 'custom', 'trigger', 'none'].includes(result.source) ? result.source : 'unknown';
       let state = result.status;
-      if (state === 'success') {
-        const data = result.data;
-        const target = value => record(value) && typeof value.name === 'string' && typeof value.type === 'string';
-        if (result.success !== true || !['action_done', 'query_answer'].includes(type) || !record(data) ||
-            !Array.isArray(data.success) || !Array.isArray(data.failed) || data.failed.length || !data.success.every(target)) state = 'unconfirmed';
-      }
-      assist = { available: true, status: state, response_type: type };
+      if (state === 'success' && (result.success !== true || result.outcome !== 'match' || !['builtin', 'custom', 'trigger', 'unknown'].includes(source))) state = 'unconfirmed';
+      assist = { available: true, status: state, match_source: source };
     }
     if (!imported.available && !assist.available) return null;
     const activeStates = [imported, assist].filter(section => section.available).map(section => section.status);
@@ -1906,8 +1919,8 @@ class HASentenceManager extends HTMLElement {
     const limitations = ['current_session_only', 'latest_results_only', 'not_sentence_backup', 'no_private_fields'];
     if (!imported.available) limitations.push('import_result_unavailable');
     if (!assist.available) limitations.push('assist_result_unavailable');
-    if (assist.available && ['unconfirmed', 'partial', 'error'].includes(assist.status)) limitations.push('assist_may_have_executed');
-    return { schema_version: 1, report_type: 'sentence_operation_results', coverage: 'current_session_latest_results',
+    if (assist.available) limitations.push('assist_match_only_not_executed');
+    return { schema_version: 2, report_type: 'sentence_operation_results', coverage: 'current_session_latest_results',
       status, limitations, import: imported, assist };
   }
 
@@ -2022,14 +2035,14 @@ class HASentenceManager extends HTMLElement {
       ? (pl ? 'Wynik ostatniego importu: liczniki, numery wpisów z błędem i kontrolowane powody; wynik parsowania, odczytu listy i przeładowania' : 'Latest import result: counts, failed entry ordinals and controlled reasons; parsing, list read and reload outcomes')
       : (pl ? 'Jawna informacja o braku wyniku importu' : 'Explicit marker that the import result is unavailable'));
     included.push(report.assist.available
-      ? (pl ? 'Stan i kontrolowany typ ostatniej odpowiedzi Assist' : 'Status and controlled type of the latest Assist response')
+      ? (pl ? 'Stan i kontrolowane źródło dopasowania ostatniego testu Assist' : 'Status and controlled match source of the latest Assist test')
       : (pl ? 'Jawna informacja o braku wyniku Assist' : 'Explicit marker that the Assist result is unavailable'));
     const excluded = pl
-      ? ['Tokeny i hasła', 'Użytkownicy, adresy i identyfikatory', 'Surowa konfiguracja i YAML', 'Treść zdań, sloty, odpowiedzi Assist, payloady i surowe błędy', 'Historia operacji i czas wykonania']
-      : ['Tokens and passwords', 'Users, addresses and identifiers', 'Raw configuration and YAML', 'Sentence content, slots, Assist speech, payloads and raw errors', 'Operation history and execution timestamps'];
+      ? ['Tokeny i hasła', 'Użytkownicy, adresy i identyfikatory', 'Surowa konfiguracja i YAML', 'Treść zdań, sloty, encje, intenty, payloady i surowe błędy', 'Historia operacji i czas wykonania']
+      : ['Tokens and passwords', 'Users, addresses and identifiers', 'Raw configuration and YAML', 'Sentence content, slots, entities, intents, payloads and raw errors', 'Operation history and execution timestamps'];
     const sourceLimit = pl
-      ? `Ostatnie dostępne wyniki z tej sesji; nie jest to historia ani kopia zdań. Numery wpisów importu nie są numerami linii YAML. Import: ${label(report.import)}. Assist: ${label(report.assist)}. Zaznaczenie pól prywatnych nie dodaje fraz, konfiguracji ani identyfikatorów. Niepotwierdzona komenda mogła zostać wykonana; raport jej nie ponawia.`
-      : `Latest available results from this session; not history or a sentence backup. Import entry ordinals are not YAML line numbers. Import: ${label(report.import)}. Assist: ${label(report.assist)}. Selecting private fields does not add phrases, configuration or identifiers. An unconfirmed command may have executed; this report never retries it.`;
+      ? `Ostatnie dostępne wyniki z tej sesji; nie jest to historia ani kopia zdań. Numery wpisów importu nie są numerami linii YAML. Import: ${label(report.import)}. Assist: ${label(report.assist)}. Zaznaczenie pól prywatnych nie dodaje fraz, konfiguracji ani identyfikatorów. Test Assist tylko sprawdza dopasowanie; nic nie zostało wykonane.`
+      : `Latest available results from this session; not history or a sentence backup. Import entry ordinals are not YAML line numbers. Import: ${label(report.import)}. Assist: ${label(report.assist)}. Selecting private fields does not add phrases, configuration or identifiers. The Assist test only checks the match; nothing was executed.`;
     const completeSuccess = report.import.available && report.assist.available && report.status === 'success';
     return { serialized: this._reportObserved.serialized, confirmed: true, sourceConfirmed: true,
       status: completeSuccess ? 'success' : 'partial', included, excluded, sourceLimit };
@@ -2044,8 +2057,8 @@ class HASentenceManager extends HTMLElement {
     this._reportExport = createExportDialog({
       root: this.shadowRoot, getLanguage: () => this._lang, createUiV3,
       getContext: () => this._getSentenceReportContext(), formats: ['json'], defaultFormat: 'json', defaultFilename: filename,
-      policy: { id: 'sentence-operation-results-v1',
-        allowlistedFields: ['schema_version', 'report_type', 'coverage', 'status', 'limitations', 'import.available', 'import.status', 'import.attempted', 'import.created', 'import.failed.row', 'import.failed.reason', 'import.parse_failed', 'import.parse_status', 'import.list_read_status', 'import.reload_status', 'import.list_unavailable', 'import.reload_failed', 'assist.available', 'assist.status', 'assist.response_type'],
+      policy: { id: 'sentence-operation-results-v2',
+        allowlistedFields: ['schema_version', 'report_type', 'coverage', 'status', 'limitations', 'import.available', 'import.status', 'import.attempted', 'import.created', 'import.failed.row', 'import.failed.reason', 'import.parse_failed', 'import.parse_status', 'import.list_read_status', 'import.reload_status', 'import.list_unavailable', 'import.reload_failed', 'assist.available', 'assist.status', 'assist.match_source'],
         neverInclude: ['tokens', 'users', 'addresses', 'raw_config'] },
       buildPayload: args => this._buildSentenceReportPayload(args),
       performDownload: async args => {
@@ -2541,7 +2554,7 @@ class HASentenceManager extends HTMLElement {
           <li><strong>${this._lang === 'pl' ? 'Edytor' : 'Editor'}</strong> — ${this._lang === 'pl' ? 'tworzysz zdania (sentences), które HA rozpoznaje jako komendy głosowe.' : 'you create sentences that HA recognizes as voice commands.'}</li>
           <li><strong>${this._lang === 'pl' ? 'Składnia:' : 'Syntax:'}</strong> ${this._lang === 'pl' ? 'użyj <code>[opcja1|opcja2]</code> dla alternatyw, <code>{slot_name}</code> dla zmiennych.' : 'use <code>[option1|option2]</code> for alternatives, <code>{slot_name}</code> for variables.'}</li>
           <li><strong>Intent</strong> — ${this._lang === 'pl' ? 'nazwa akcji (np. TurnOnLight). HA mapuje intent na automatyzację.' : 'the action name (e.g., TurnOnLight). HA maps the intent to automation.'}</li>
-          <li><strong>${this._lang === 'pl' ? 'Test' : 'Test'}</strong> — ${this._lang === 'pl' ? 'testuj zdania w zakładce Test — wyślij tekst do Conversation API.' : 'test sentences in the Test tab — send text to Conversation API.'}</li>
+          <li><strong>${this._lang === 'pl' ? 'Test' : 'Test'}</strong> — ${this._lang === 'pl' ? 'sprawdź w zakładce Test, do którego intentu pasuje zdanie; nic nie jest wykonywane.' : 'check in the Test tab which intent a sentence matches; nothing is executed.'}</li>
           <li><strong>${this._lang === 'pl' ? 'Import/Eksport' : 'Import/Export'}</strong> — ${this._lang === 'pl' ? 'eksportuj do YAML, importuj wklejony YAML.' : 'export to YAML, import pasted YAML.'}</li>
           <li><strong>${this._lang === 'pl' ? 'Przykład:' : 'Example:'}</strong> <code>${this._lang === 'pl' ? '[włącz|zapal] [światło|lampę]' : '[turn on|light] [light|lamp]'} ${this._lang === 'pl' ? 'w' : 'in'} {room}</code></li>
         </ul>
@@ -2987,71 +3000,74 @@ class HASentenceManager extends HTMLElement {
 
   renderTest() {
     const haResult = this._testResultHA;
+    const pl = this._lang === 'pl';
+    const esc = value => this._escapeHtml(value);
     let haResultHtml = '';
     if (this._testLoading) {
       haResultHtml = `
         <div class="tryit-result-card tryit-loading">
-          <div class="loading-spinner"><div class="spinner"></div> ${this._lang === 'pl' ? 'Wysyłanie do HA Conversation API...' : 'Sending to HA Conversation API...'}</div>
+          <div class="loading-spinner"><div class="spinner"></div> ${pl ? 'Sprawdzanie dopasowania w Home Assistant…' : 'Checking the match in Home Assistant…'}</div>
         </div>`;
     } else if (haResult) {
-      if (haResult.status === 'success' || haResult.status === 'partial') {
-        const isMatch = haResult.status === 'success';
-        // Extract intent name from the conversation/process response data structure
-        // HA returns: response.data.success_results[0].result.intent.name
-        // or older: response.data.success.result.intent.name
-        let intentName = null;
-        try {
-          const d = haResult.data;
-          if (d) {
-            if (Array.isArray(d.success_results) && d.success_results.length > 0) {
-              intentName = (d.success_results[0].result && d.success_results[0].result.intent && d.success_results[0].result.intent.name) || null;
-            } else if (d.success && d.success.result && d.success.result.intent) {
-              intentName = d.success.result.intent.name || null;
-            }
-          }
-        } catch(e) {}
-        const intentLabel = intentName
-          ? `<div class="tryit-intent"><span class="tryit-intent-label">${this._lang === 'pl' ? 'Intent:' : 'Intent:'}</span> <span class="tryit-intent-chip">${this._escapeHtml(intentName)}</span></div>`
-          : '';
+      const noExec = `<div class="tryit-no-exec" role="note">${pl ? 'Tylko sprawdzenie dopasowania. Nic nie zostało wykonane w domu.' : 'Match check only. Nothing was executed in your home.'}</div>`;
+      const echo = `<div class="tryit-input-echo"><span class="tryit-input-label">${pl ? 'Zapytanie:' : 'Input:'}</span> <code>${esc(haResult.input)}</code></div>`;
+      const row = (label, value) => `<div class="tryit-detail"><span class="tryit-intent-label">${label}</span> ${value}</div>`;
+      const list = items => `<ul class="tryit-list">${items.map(item => `<li><code>${item}</code></li>`).join('')}</ul>`;
+      const kv = rows => list(rows.map(([name, value]) => `${esc(name)} = ${esc(value)}`));
+      const header = `<div class="tryit-result-header">${createUiV3({ language: this._lang }).statusHtml(haResult.status)}</div>`;
+      if (haResult.outcome === 'match' || haResult.outcome === 'closest') {
+        const sourceLabel = {
+          builtin: pl ? 'Wbudowane zdanie HA' : 'Built-in HA sentence',
+          custom: pl ? 'Własne zdanie (custom sentence)' : 'Custom sentence',
+          trigger: pl ? 'Wyzwalacz zdaniowy automatyzacji' : 'Automation sentence trigger',
+          unknown: pl ? 'Nieznane' : 'Unknown',
+        }[haResult.source] || (pl ? 'Nieznane' : 'Unknown');
+        const summary = haResult.source === 'trigger'
+          ? (pl ? 'Pasuje do wyzwalacza zdaniowego automatyzacji. Automatyzacja nie została uruchomiona, więc jej odpowiedź nie jest znana.' : 'Matches an automation sentence trigger. The automation was not run, so its response is not shown.')
+          : haResult.outcome === 'closest'
+            ? (pl ? 'Najbliższy intent, ale część slotów nie pasuje do żadnej encji ani obszaru. Assist nie wykonałby tej komendy.' : 'Closest intent, but some slots match no entity or area. Assist would not carry out this command.')
+            : (pl ? 'Zdanie pasuje. Tak Assist zrozumiałby tę komendę.' : 'The sentence matches. This is how Assist would understand the command.');
         haResultHtml = `
-          <div class="tryit-result-card ${isMatch ? 'tryit-match' : 'tryit-nomatch'}">
-            <div class="tryit-result-header">
-              ${createUiV3({ language: this._lang }).statusHtml(haResult.status)}
-              <span class="tryit-response-type">${this._escapeHtml(haResult.responseType)}</span>
-            </div>
-            <div class="tryit-speech">
-              <span class="tryit-speech-label">${this._lang === 'pl' ? 'Odpowiedź:' : 'Response:'}</span>
-              <span class="tryit-speech-text">${this._escapeHtml(haResult.response)}</span>
-            </div>
-            ${intentLabel}
-            <div class="tryit-input-echo"><span class="tryit-input-label">${this._lang === 'pl' ? 'Zapytanie:' : 'Input:'}</span> <code>${this._escapeHtml(haResult.input)}</code></div>
-          </div>
-        `;
-      } else if (haResult.status === 'unconfirmed') {
-        haResultHtml = `<div class="tryit-result-card tryit-nomatch">${createUiV3({ language: this._lang }).statusHtml('unconfirmed')}<p>${this._lang === 'pl' ? 'Nie potwierdzono wykonania komendy. Sprawdź stan przed ponowieniem.' : 'The command outcome was not confirmed. Check the state before retrying.'}</p></div>`;
-      } else {
-        haResultHtml = `
-          <div class="tryit-result-card tryit-error">
-            <div class="tryit-result-header">
-              ${createUiV3({ language: this._lang }).statusHtml('error')}
-            </div>
-            <div class="tryit-speech tryit-speech-error">${this._escapeHtml(haResult.error || haResult.response || 'Unknown error')}</div>
-            <div class="tryit-input-echo"><span class="tryit-input-label">${this._lang === 'pl' ? 'Zapytanie:' : 'Input:'}</span> <code>${this._escapeHtml(haResult.input)}</code></div>
+          <div class="tryit-result-card ${haResult.outcome === 'match' ? 'tryit-match' : 'tryit-nomatch'}">
+            ${header}
+            <p class="tryit-summary">${summary}</p>
+            ${haResult.intent ? `<div class="tryit-intent"><span class="tryit-intent-label">Intent:</span> <span class="tryit-intent-chip">${esc(haResult.intent)}</span></div>` : ''}
+            ${row(pl ? 'Źródło:' : 'Source:', esc(sourceLabel) + (haResult.file ? ` <code>${esc(haResult.file)}</code>` : ''))}
+            ${haResult.template ? row(pl ? 'Dopasowany szablon:' : 'Matched template:', `<code>${esc(haResult.template)}</code>`) : ''}
+            ${haResult.slots?.length ? row(pl ? 'Sloty:' : 'Slots:', kv(haResult.slots)) : ''}
+            ${haResult.targets?.length ? row(pl ? 'Encje docelowe:' : 'Target entities:', list(haResult.targets.map(esc))) : ''}
+            ${haResult.unmatched?.length ? row(pl ? 'Niedopasowane sloty:' : 'Unmatched slots:', kv(haResult.unmatched)) : ''}
+            ${echo}
+            ${noExec}
           </div>`;
+      } else {
+        const message = {
+          no_match: pl ? 'Brak dopasowania: żadne zdanie ani intent nie pasuje do tego tekstu.' : 'No match: no sentence or intent matches this text.',
+          unsupported: pl ? 'Ta wersja Home Assistant nie obsługuje sprawdzania dopasowania bez wykonania komendy, więc test został odrzucony.' : 'This Home Assistant version does not support checking a match without running the command, so the test was refused.',
+          invalid: pl ? 'Home Assistant zwrócił nieczytelny wynik dopasowania.' : 'Home Assistant returned an unreadable match result.',
+          failed: pl ? 'Nie otrzymano prawidłowej odpowiedzi z HA.' : 'No valid response was received from HA.',
+        }[haResult.outcome] || (pl ? 'Nie otrzymano prawidłowej odpowiedzi z HA.' : 'No valid response was received from HA.');
+        haResultHtml = `
+          <div class="tryit-result-card ${haResult.outcome === 'no_match' ? 'tryit-nomatch' : 'tryit-error'}">
+            ${header}
+            <div class="tryit-speech ${haResult.outcome === 'no_match' ? '' : 'tryit-speech-error'}">${message}</div>
+            ${echo}
+            ${noExec}
+          </div>`;
+        if (['invalid', 'failed'].includes(haResult.outcome)) haResultHtml += `<button type="button" class="btn btn-secondary" id="retry-test-ha-btn">${pl ? 'Sprawdź ponownie' : 'Check again'}</button>`;
       }
     }
-    if (haResult && haResult.status !== 'success') haResultHtml += `<button type="button" class="btn btn-secondary" id="retry-test-ha-btn">${this._lang === 'pl' ? 'Ponów po sprawdzeniu' : 'Retry after checking'}</button>`;
     return `
       <div class="tab-panel ${this.currentTab === 'test' ? 'active' : ''}" data-tab-content="test">
         <div class="test-section">
           <h2>🧪 ${this._lang === 'pl' ? 'Test zdania' : 'Test Sentence'}</h2>
-          <p class="section-desc">${this._lang === 'pl' ? 'Testuj zdania bezpośrednio przez Home Assistant Conversation API.' : 'Test sentences directly via Home Assistant Conversation API.'}</p>
+          <p class="section-desc">${this._lang === 'pl' ? 'Sprawdź, do którego intentu Home Assistant dopasuje zdanie, bez jego wykonywania.' : 'Check which intent Home Assistant matches a sentence to, without running it.'}</p>
 
-          <!-- Try it: HA Conversation intent tester -->
+          <!-- Try it: match-only Assist check (never executes) -->
           <div class="tryit-section">
             <div class="tryit-header">
               <span class="tryit-title">▶ ${this._lang === 'pl' ? 'Wypróbuj komendę głosową' : 'Try it — test a voice command'}</span>
-              <span class="tryit-hint">${this._lang === 'pl' ? 'Wysyła tekst do HA Conversation API i pokazuje odpowiedź + dopasowany intent.' : 'Sends text to HA Conversation API and shows the response + matched intent.'}</span>
+              <span class="tryit-hint">${this._lang === 'pl' ? 'Pyta Assist w HA, który intent, sloty i szablon zdania pasują. Nic nie jest wykonywane: światła, zamki i automatyzacje pozostają bez zmian.' : 'Asks HA Assist which intent, slots and sentence template match. Nothing is executed: lights, locks and automations stay untouched.'}</span>
             </div>
             <div class="tryit-input-row">
               <input type="text" id="test-input" value="${_esc(this._testDraft || '')}" placeholder="${this._lang === 'pl' ? 'Wpisz komendę głosową, np. włącz światło w salonie...' : 'Enter voice command, e.g. turn on the living room light...'}" class="test-input tryit-input">
@@ -3219,7 +3235,7 @@ class HASentenceManager extends HTMLElement {
       btn.addEventListener('click', e => this.deleteSentence(parseInt(e.target.dataset.delete)));
     });
 
-    // Test - HA Conversation API
+    // Test - match-only Assist check (never executes)
     this.shadowRoot.querySelector('#test-ha-btn')?.addEventListener('click', () => {
       const input = this.shadowRoot.querySelector('#test-input')?.value;
       if (input && input.trim()) this._testSentenceHA(input);
@@ -3683,6 +3699,11 @@ canvas {
 .tryit-input-echo { font-size: 12px; color: var(--bento-text-muted); }
 .tryit-input-label { font-weight: 600; }
 .tryit-input-echo code { font-size: 11.5px; }
+.tryit-summary { margin: 0 0 8px; line-height: 1.5; color: var(--bento-text); overflow-wrap: anywhere; }
+.tryit-detail { margin-bottom: 6px; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.tryit-detail code { font-size: 12px; }
+.tryit-list { margin: 2px 0 0; padding-left: 18px; }
+.tryit-no-exec { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--bento-border); font-size: 12px; font-weight: 600; color: var(--bento-text-secondary); }
 
 /* ===== END BENTO LIGHT MODE ===== */
 

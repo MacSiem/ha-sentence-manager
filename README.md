@@ -24,13 +24,13 @@ Manage Home Assistant Assist custom sentences (intents, slots, responses) from a
 | Card JS registration (one owned resource in storage mode) | Adding the integration once (Settings → Devices & services) |
 | Browsing/searching sentences — household accounts by default, restrictable by an administrator | Creating, editing, and deleting sentences — admin accounts only |
 | Card requests `conversation.reload` after a successful create/update/delete | Calling `ha_sentence_manager.reload` manually (e.g. after hand-editing a YAML file) |
-| Stable per-entry ids via sidecar `.meta.yaml` files | Testing a phrase against `conversation/process` in the Test tab |
+| Stable per-entry ids via sidecar `.meta.yaml` files | Checking which intent a phrase matches in the Test tab (nothing is executed) |
 
 ## Import and Assist results in 5.1
 
 A YAML import reports how many entries were saved and lists failed row ordinals with controlled reasons. A partial import stays **Partial**. **Retry failed rows only** reads the stored list first and retries the remaining entries, so an entry saved before a lost reply is not created again. Pasting new input with no recognized sentences clears the previous result and retry queue. Row ordinals are imported entries, not YAML line numbers.
 
-Assist tests keep an error response as **Error**. A missing or malformed reply is **Unconfirmed**, and the command draft stays available. An unconfirmed command may already have executed. There is no automatic retry; review the warning before choosing a manual retry.
+Since 5.3.1, Assist tests only check the match and never execute the command. A match is **Success**, the closest intent with unmatched slots is **Partial**, and no match is **Error**. A missing or malformed reply is **Unconfirmed**, the command draft stays available and **Check again** repeats only the match check.
 
 The **Results report** in Import/Export lets you review a local JSON file before saving it. It contains the latest available import and Assist outcomes from the current session: status, counts, controlled failed-row reasons and list/reload outcomes. It excludes phrases, slots, responses, identifiers, timestamps, raw errors and YAML. It is neither operation history nor a sentence backup; the existing YAML generation and clipboard actions remain available for complete sentence content.
 
@@ -88,7 +88,7 @@ The **Managed sentence entries** sensor counts saved entries. An entry can conta
 | **HA Sentences** (default) | Reads everything persisted via the integration and groups it by intent and by a guessed category (Lighting, Climate, Media, Covers, Security, Scenes, Other). |
 | **Editor** | Form to create or edit a sentence: trigger phrase, intent name, slots, HA response key, with quick-fill templates (Lights, Climate, Media, Covers, Locks, Scenes). |
 | **Sentences** | Searchable flat list of every persisted entry with Edit/Delete actions. |
-| **Test** | Sends the typed phrase to HA's own `conversation/process` WebSocket command and shows the matched intent and response — a live round-trip through Assist, not a local regex simulation. |
+| **Test** | Asks Home Assistant's built-in Assist debug command (`conversation/agent/homeassistant/debug`) what the typed phrase matches: intent, slots, target entities, the matched sentence template and whether it is a built-in sentence, a custom sentence (with its file) or an automation sentence trigger. Nothing is executed: lights, locks and automations stay untouched. |
 | **Import/Export** | Exports the currently loaded sentences as a YAML text block, or bulk-imports pasted YAML (each parsed row is created individually through the same admin-only `create` command as the Editor tab). |
 | **Custom Actions** | A reference table of built-in HA Assist intents plus a form that generates automation YAML with one or two sentence triggers. Paste the result into the YAML editor of a new HA automation. A service is required; an entity target is optional. Generation and clipboard copying stay in the browser and never call a service or save an automation. Draft edits invalidate the old generated output. |
 
@@ -232,7 +232,7 @@ Yes, by default. Household accounts can browse and search saved sentences unless
 As plain YAML under `<config>/custom_sentences/<language>/`, one file per `(language, intent)` pair — the same location Home Assistant's own Assist reads. They're included in any standard HA config backup.
 
 **Does the "Test" tab really talk to Assist?**
-Yes — it calls Home Assistant's built-in `conversation/process` WebSocket command and shows the matched intent and spoken response, so it reflects exactly what saying the phrase to Assist would do.
+Yes — it asks Home Assistant's own Assist agent which intent and sentence the phrase matches, using the same matching as a spoken command. It does not run the command, so it shows no spoken response and never changes anything in your home. If Home Assistant does not offer this match-only check, the test is refused instead of being executed.
 
 **Does this send data anywhere?**
 No. The bundled JS makes no `fetch`/`XMLHttpRequest`/external calls — everything goes through `hass.callWS` against your own Home Assistant instance. The only outbound links in the UI are the optional Buy Me a Coffee / PayPal buttons, which only fire if you click them. No telemetry, no analytics, no CDN-hosted assets.

@@ -26,7 +26,7 @@ html,body{margin:0;padding:0;font-family:system-ui,sans-serif}body{padding:24px;
   const hass={language,user:{id:admin?'synthetic-admin':'synthetic-household',is_admin:admin},themes:{darkMode:dark},states:{},config:{language,components:['ha_sentence_manager'],version:'2026.9.4'},services:{conversation:{reload:{},process:{}}},connection:{connected:true,subscribeEvents:async()=>()=>{}},
     callWS:async message=>{
       if(message.type==='ha_sentence_manager/list')return structuredClone(rows.filter(row=>!message.language||row.language===message.language));
-      if(message.type==='conversation/process')return null; // Deliberately unconfirmed, never simulated success.
+      if(message.type==='conversation/agent/homeassistant/debug')return null; // Deliberately unconfirmed, never simulated success.
       if(!admin)throw Object.assign(new Error('Administrator required'),{code:'unauthorized'});
       if(message.type==='ha_sentence_manager/create'){
         if(!message.intent||/[\/]/.test(message.intent))throw Object.assign(new Error('Invalid sentence'),{code:'invalid_payload'});

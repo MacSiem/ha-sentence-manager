@@ -44,10 +44,11 @@ test('search filters phrase, intent and response without changing persisted rows
   assert.equal(search('no matching qa').length,0);assert.equal(search('').length,2);assert.equal(card.sentences.length,2);
  } finally {dom.window.close();}
 });
-test('Assist shows the actual error response speech',async()=>{
+test('Assist shows a request failure as an error without executing anything',async()=>{
  const {dom,card,hass}=fixture();
- try {card.currentTab='test';hass.callWS=async()=>({response:{response_type:'error',speech:{plain:{speech:'No matching intent'}}}});
- await card._testSentenceHA('qa unmatched');assert.match(card.shadowRoot.querySelector('.tryit-speech-error').textContent,/No matching intent/);
+ try {card.currentTab='test';hass.callWS=async()=>{throw new Error('QA backend unavailable');};
+ await card._testSentenceHA('qa unmatched');assert.match(card.shadowRoot.querySelector('.tryit-speech-error').textContent,/No valid response/);
+ assert.match(card.shadowRoot.querySelector('.tryit-no-exec').textContent,/Nothing was executed/);
  } finally {dom.window.close();}
 });
 test('revisiting tabs handles each activation once',()=>{

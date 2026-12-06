@@ -8,7 +8,7 @@ const installNativeDialog=require('./helpers/native-dialog.cjs');
 const source = fs.readFileSync(process.env.SENTENCE_REPORT_SOURCE_PATH || 'custom_components/ha_sentence_manager/www/ha-sentence-manager.js', 'utf8');
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const hash = value => crypto.createHash('sha256').update(value).digest('hex');
-const assist = (status = 'unconfirmed') => ({ status, success: status === 'success', input: 'SYNTHETIC_PRIVATE_PHRASE', response: '', responseType: status === 'success' ? 'action_done' : 'unknown', data: status === 'success' ? { success: [], failed: [] } : null });
+const assist = (status = 'unconfirmed') => ({ status, success: status === 'success', input: 'SYNTHETIC_PRIVATE_PHRASE', outcome: status === 'success' ? 'match' : 'invalid', source: status === 'success' ? 'builtin' : 'unknown' });
 async function fixture(language = 'en') {
   const dom = new JSDOM('', { runScripts: 'dangerously', pretendToBeVisual: true, url: 'http://localhost/', virtualConsole: new VirtualConsole() });
   const { window } = dom;
@@ -37,7 +37,7 @@ async function fixture(language = 'en') {
       if (request.sentences[0] === 'synthetic rejected') { const error = new Error('SYNTHETIC_PRIVATE_ERROR'); error.code = 'invalid_payload'; throw error; }
       const row = { id: 'synthetic-' + stored.length, ...request }; stored.push(row); return row;
     }
-    if (request.type === 'conversation/process') return null;
+    if (request.type === 'conversation/agent/homeassistant/debug') return null;
     throw new Error('Unexpected request');
   } };
   card.hass = hass;
@@ -111,13 +111,13 @@ test('all private canaries and unknown free-form codes stay absent with private 
   try {
     const canaries = ['SYNTHETIC_TOKEN_123', 'synthetic.user@example.invalid', '198.51.100.44', 'SYNTHETIC_RAW_CONFIG', 'SYNTHETIC_PRIVATE_PHRASE'];
     f.card._importResult = { epoch: f.card._dataEpoch, status: 'error', total: 1, created: 0, failed: [{ row: 1, code: canaries.join(' '), payload: { token: canaries[0], user: canaries[1], address: canaries[2], raw: canaries[3] } }], listUnavailable: false, reloadFailed: true };
-    f.card._testResultHA = { ...assist(), input: canaries[4], conversationId: canaries[0], response: canaries[1], responseType: canaries[3], data: { success: [{ name: canaries[1], type: canaries[2] }], failed: [], config: canaries[3] } };
+    f.card._testResultHA = { ...assist(), input: canaries[4], intent: canaries[0], source: canaries[3], template: canaries[1], slots: [[canaries[1], canaries[2]]], targets: [canaries[2]], unmatched: [], file: canaries[3] };
     f.card.config.synthetic_private = canaries[3]; f.hass.user.name = canaries[1];
     f.card.render(); await f.open();
     assert.equal(f.field('private').checked, false);
     const off = f.field('preview').textContent;
     assert.equal(JSON.parse(off).import.failed[0].reason, 'unconfirmed');
-    assert.equal(JSON.parse(off).assist.response_type, 'unknown');
+    assert.equal(JSON.parse(off).assist.match_source, 'unknown');
     f.field('private').checked = true; f.event(f.field('private'), 'change'); await f.refresh();
     assert.equal(f.field('preview').textContent, off);
     for (const canary of canaries) assert.ok(!off.includes(canary));
@@ -287,7 +287,7 @@ test('transport disconnect event invalidates immediately and pending Assist cann
     const operation = f.card._testSentenceHA('synthetic pending');
     assert.equal(f.field('preview').textContent, '');
     f.emit('disconnected'); f.emit('ready');
-    finish({ response: { response_type: 'action_done', data: { success: [], failed: [] } } }); await operation;
+    finish({ results: [{ match: true, source: 'builtin', intent: { name: 'SyntheticIntent' }, slots: {}, targets: {} }] }); await operation;
     assert.equal(f.card._testResultHA, null); await f.refresh(); assert.equal(f.field('save').disabled, true);
   } finally { f.close(); }
 });
@@ -384,7 +384,7 @@ for (const change of ['browser-roundtrip', 'command-language']) test(`${change} 
     const pending = f.card._testSentenceHA('synthetic pending');
     if (change === 'browser-roundtrip') { f.window.dispatchEvent(new f.window.Event('offline')); f.window.dispatchEvent(new f.window.Event('online')); }
     else f.card.setConfig({ ...f.card.config, language: 'pl' });
-    finish({ response: { response_type: 'action_done', data: { success: [], failed: [] } } }); await pending;
+    finish({ results: [{ match: true, source: 'builtin', intent: { name: 'SyntheticIntent' }, slots: {}, targets: {} }] }); await pending;
     assert.equal(f.card._testResultHA, null); assert.equal(f.card._testLoading, false);
     assert.equal(f.card.shadowRoot.querySelector('#download-sentence-report-btn').disabled, true);
   } finally { f.close(); }

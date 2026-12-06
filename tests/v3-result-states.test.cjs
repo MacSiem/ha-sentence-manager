@@ -4,7 +4,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { JSDOM, VirtualConsole } = require('jsdom');
 const source = fs.readFileSync('custom_components/ha_sentence_manager/www/ha-sentence-manager.js', 'utf8');
-const validResponse = (type = 'action_done', failed = []) => ({ conversation_id: 'synthetic-response', response: { response_type: type, language: 'en', speech: { plain: { speech: 'Synthetic response' } }, data: { success: [{ name: 'Synthetic target', type: 'custom' }], failed } } });
+const DEBUG = 'conversation/agent/homeassistant/debug';
+const validMatch = (extra = {}) => ({ results: [{ intent: { name: 'SyntheticIntent' }, slots: { name: 'Synthetic target' }, details: {}, targets: { 'light.synthetic': { matched: true } }, match: true, sentence_template: 'synthetic {name}', unmatched_slots: {}, source: 'builtin', ...extra }] });
 function fixture(callWS) {
   const dom = new JSDOM('', { runScripts: 'dangerously', url: 'http://localhost/', virtualConsole: new VirtualConsole() });
   dom.window.eval(source);
@@ -14,11 +15,12 @@ function fixture(callWS) {
   return { dom, card };
 }
 for (const [label, response] of [
-  ['null', null], ['empty object', {}], ['missing response', { conversation_id: 'synthetic' }],
-  ['invalid response type', { response: { response_type: 'unexpected' } }],
-  ['typed but malformed action', { response: { response_type: 'action_done', data: {} } }],
+  ['null', null], ['empty object', {}], ['missing results', { conversation_id: 'synthetic' }],
+  ['empty results', { results: [] }], ['two results for one sentence', { results: [null, null] }],
+  ['entry without match flag', { results: [{ intent: { name: 'SyntheticIntent' } }] }],
+  ['intent entry without intent name', { results: [{ match: true, source: 'builtin' }] }],
 ]) {
-  test(`Assist ${label} is visibly unconfirmed, never a successful match`, async () => {
+  test(`Assist debug ${label} is visibly unconfirmed, never a successful match`, async () => {
     let calls = 0; const { dom, card } = fixture(async () => { calls++; return response; });
     try {
       await card._testSentenceHA('synthetic command');
@@ -31,32 +33,37 @@ for (const [label, response] of [
     } finally { dom.window.close(); }
   });
 }
-for (const type of ['action_done', 'query_answer']) {
-  test(`valid ${type} response is success`, async () => {
-    const { dom, card } = fixture(async () => validResponse(type));
-    try { await card._testSentenceHA('synthetic command'); assert.equal(card._testResultHA.status, 'success'); assert.equal(card._testResultHA.success, true); }
+for (const source of ['builtin', 'custom']) {
+  test(`a ${source} intent match is success`, async () => {
+    const { dom, card } = fixture(async () => validMatch({ source }));
+    try { await card._testSentenceHA('synthetic command'); assert.equal(card._testResultHA.status, 'success'); assert.equal(card._testResultHA.success, true); assert.equal(card._testResultHA.source, source); }
     finally { dom.window.close(); }
   });
 }
-test('known Assist error is error, with the command preserved', async () => {
-  const { dom, card } = fixture(async () => ({ response: { response_type: 'error', data: { code: 'no_intent_match' }, speech: { plain: { speech: 'No match' } } } }));
-  try { await card._testSentenceHA('synthetic command'); assert.equal(card._testResultHA.status, 'error'); assert.equal(card._testResultHA.success, false); assert.match(card.renderTest(), /Error/); }
+test('no match is error, with the command preserved', async () => {
+  const { dom, card } = fixture(async () => ({ results: [null] }));
+  try { await card._testSentenceHA('synthetic command'); assert.equal(card._testResultHA.status, 'error'); assert.equal(card._testResultHA.success, false); assert.match(card.renderTest(), /Error/); assert.equal(card.shadowRoot.querySelector('#test-input').value, 'synthetic command'); }
   finally { dom.window.close(); }
 });
-test('mixed action outcomes are partial, not complete success', async () => {
-  const { dom, card } = fixture(async () => validResponse('action_done', [{ name: 'Synthetic failed target', type: 'custom' }]));
+test('closest intent with unmatched slots is partial, not complete success', async () => {
+  const { dom, card } = fixture(async () => validMatch({ match: false, targets: {}, unmatched_slots: { name: 'synthetic missing' } }));
   try { await card._testSentenceHA('synthetic command'); assert.equal(card._testResultHA.status, 'partial'); assert.equal(card._testResultHA.success, false); assert.match(card.renderTest(), /Partial/); }
   finally { dom.window.close(); }
 });
-test('a conscious retry warns, supports cancel, and sends only after confirmation', async () => {
-  let calls=0; const {dom,card}=fixture(async()=>{calls++;return null;});
+test('a retry of an unreadable result re-checks the match without confirmation and never executes', async () => {
+  const types = []; const { dom, card } = fixture(async request => { types.push(request.type); return null; });
   try {
     await card._testSentenceHA('synthetic command');
-    dom.window.confirm=warning=>{assert.match(warning,/already|repeat/i);return false;};
-    assert.equal(typeof card.retryTestSentenceHA,'function');
-    await card.retryTestSentenceHA();assert.equal(calls,1);
-    dom.window.confirm=()=>true;await card.retryTestSentenceHA();assert.equal(calls,2);
-  } finally {dom.window.close();}
+    dom.window.confirm = () => { throw new Error('no confirmation expected'); };
+    assert.equal(typeof card.retryTestSentenceHA, 'function');
+    await card.retryTestSentenceHA();
+    assert.deepEqual(types, [DEBUG, DEBUG]);
+  } finally { dom.window.close(); }
+});
+test('a definite no-match result is not retried', async () => {
+  let calls = 0; const { dom, card } = fixture(async () => { calls++; return { results: [null] }; });
+  try { await card._testSentenceHA('synthetic command'); await card.retryTestSentenceHA(); assert.equal(calls, 1); }
+  finally { dom.window.close(); }
 });
 test('partial YAML import lists failed row and retries it without duplicating successful rows', async () => {
   const stored=[];let failedOnce=false;
