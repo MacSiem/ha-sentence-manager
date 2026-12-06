@@ -26,6 +26,11 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "validation_problem": {
+        "name": "Problem walidacji zdań"
+      }
+    },
     "button": {
       "reload": {
         "name": "Przeładuj zdania"
@@ -35,6 +40,9 @@
       "sentence_count": {
         "name": "Własne wpisy zdań"
       },
+      "validation_errors": {
+        "name": "Błędy walidacji zdań"
+      },
       "last_change": {
         "name": "Ostatnia zmiana zdań"
       }
@@ -43,7 +51,7 @@
   "services": {
     "reload": {
       "name": "Przeładuj zdania",
-      "description": "Prosi integrację konwersacji o ponowne wczytanie plików własnych zdań, np. po ręcznej edycji pliku YAML. Tylko dla administratorów."
+      "description": "Prosi integrację konwersacji o ponowne wczytanie plików własnych zdań, np. po ręcznej edycji pliku YAML, a potem odświeża licznik zdań i encje walidacji. Tylko dla administratorów."
     },
     "create_sentence": {
       "name": "Utwórz zdanie",

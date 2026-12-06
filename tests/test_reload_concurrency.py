@@ -30,7 +30,7 @@ def load_sources(storage_source):
     module("homeassistant.core", HomeAssistant=object, ServiceCall=object,
            Context=object, callback=lambda f: f)
     module("homeassistant.config_entries", ConfigEntry=object)
-    module("homeassistant.const", Platform=types.SimpleNamespace(BUTTON="button", SENSOR="sensor"))
+    module("homeassistant.const", Platform=types.SimpleNamespace(BINARY_SENSOR="binary_sensor", BUTTON="button", SENSOR="sensor"))
     module("homeassistant.helpers", __path__=[])
     module("homeassistant.helpers.service", async_register_admin_service=lambda *a: None)
     module("homeassistant.helpers.dispatcher", async_dispatcher_send=lambda *a: None)

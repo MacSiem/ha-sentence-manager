@@ -26,6 +26,11 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "validation_problem": {
+        "name": "Sentence validation problem"
+      }
+    },
     "button": {
       "reload": {
         "name": "Reload sentences"
@@ -35,6 +40,9 @@
       "sentence_count": {
         "name": "Managed sentence entries"
       },
+      "validation_errors": {
+        "name": "Sentence validation errors"
+      },
       "last_change": {
         "name": "Last sentence change"
       }
@@ -43,7 +51,7 @@
   "services": {
     "reload": {
       "name": "Reload sentences",
-      "description": "Asks the conversation integration to reload custom sentence files, for example after editing a YAML file by hand. Administrators only."
+      "description": "Asks the conversation integration to reload custom sentence files, for example after editing a YAML file by hand, then refreshes the sentence count and validation entities. Administrators only."
     },
     "create_sentence": {
       "name": "Create sentence",

@@ -193,6 +193,21 @@ class SentenceStorage:
             self._get_one_sync, lang, intent, sentence_id
         )
 
+    async def validation_summary(self) -> dict[str, Any]:
+        """Check the managed files the way Assist loads them, without writing.
+
+        Returns counts only (no sentence text, intents or paths)::
+
+            {"entries": int, "errors": int, "languages": int,
+             "kinds": {"unreadable_file": int, "invalid_structure": int,
+                       "blank_sentence": int, "invalid_sentence_template": int}}
+
+        ``entries`` counts the readable entries; ``errors`` is the sum of
+        ``kinds``. One unreadable file or unloadable template stops every
+        Assist request in its language, so any error is a problem.
+        """
+        return await self.hass.async_add_executor_job(self._validation_summary_sync)
+
     def _notify(self, action: str, sentence_id: str, context: Context | None) -> None:
         """Report a committed change to the integration (event + entities)."""
         if self.on_change is not None:
@@ -590,6 +605,62 @@ class SentenceStorage:
                             normalized["revision"] = revision
                             out.append(normalized)
         return out
+
+    @_serialized_io
+    def _validation_summary_sync(self) -> dict[str, Any]:
+        kinds: Counter[str] = Counter(
+            unreadable_file=0, invalid_structure=0, blank_sentence=0, invalid_sentence_template=0
+        )
+        entries = 0
+        languages: set[str] = set()
+        root = self._root()
+        names = sorted(os.listdir(root)) if os.path.isdir(root) else []
+        for lang in names:
+            if not os.path.isdir(os.path.join(root, lang)):
+                continue
+            try:
+                pattern = os.path.join(self._lang_dir(lang), f"{FILE_PREFIX}*.yaml")
+            except ValueError:
+                continue
+            for path in sorted(glob.glob(pattern)):
+                if os.path.commonpath((root, os.path.realpath(path))) != root:
+                    continue
+                try:
+                    with open(path, "rb") as handle:
+                        loaded = yaml.safe_load(handle.read())
+                except FileNotFoundError:
+                    continue
+                except (yaml.YAMLError, OSError, UnicodeDecodeError):
+                    kinds["unreadable_file"] += 1
+                    languages.add(lang)
+                    continue
+                languages.add(lang)
+                intents = loaded.get("intents") if isinstance(loaded, dict) else None
+                if not isinstance(intents, dict):
+                    kinds["invalid_structure"] += 1
+                    continue
+                for block in intents.values():
+                    data = block.get("data") if isinstance(block, dict) else None
+                    if not isinstance(data, list):
+                        kinds["invalid_structure"] += 1
+                        continue
+                    for entry in data:
+                        sentences = entry.get("sentences") if isinstance(entry, dict) else None
+                        if not isinstance(sentences, list) or not sentences:
+                            kinds["invalid_structure"] += 1
+                            continue
+                        entries += 1
+                        for sentence in sentences:
+                            try:
+                                validate_sentence_templates([sentence])
+                            except InvalidSentenceError as err:
+                                kinds[err.translation_key] += 1
+        return {
+            "entries": entries,
+            "errors": sum(kinds.values()),
+            "languages": len(languages),
+            "kinds": dict(kinds),
+        }
 
     @_serialized_io
     def _get_one_sync(

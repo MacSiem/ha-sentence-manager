@@ -36,7 +36,7 @@ _LOGGER = logging.getLogger(__name__)
 _FRONTEND_REGISTERED = "_frontend_registered"
 _PANEL_REGISTERED = "_panel_registered"
 _WS_REGISTERED = "_ws_registered"
-_PLATFORMS = (Platform.BUTTON, Platform.SENSOR)
+_PLATFORMS = (Platform.BINARY_SENSOR, Platform.BUTTON, Platform.SENSOR)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -94,6 +94,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         return False
     async_unregister_services(hass)
     bucket = hass.data.get(DOMAIN, {})
+    bucket.pop("coordinator", None)
     storage = bucket.pop("storage", None)
     if storage is not None:
         storage.on_change = None

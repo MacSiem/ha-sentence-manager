@@ -149,6 +149,9 @@ def async_register_services(hass: HomeAssistant) -> None:
     async def _handle_reload(call: ServiceCall) -> None:
         await _async_require_admin(hass, call)
         await _async_reload_conversation(hass, call)
+        # Hand-edited files: show the new count and validation result now.
+        if (coordinator := hass.data.get(DOMAIN, {}).get("coordinator")) is not None:
+            await coordinator.async_refresh()
 
     async def _handle_create(call: ServiceCall) -> ServiceResponse:
         await _async_require_admin(hass, call)

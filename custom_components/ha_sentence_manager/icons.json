@@ -1,0 +1,45 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "validation_problem": {
+        "default": "mdi:text-box-check-outline",
+        "state": {
+          "on": "mdi:text-box-remove-outline"
+        }
+      }
+    },
+    "button": {
+      "reload": {
+        "default": "mdi:reload"
+      }
+    },
+    "sensor": {
+      "sentence_count": {
+        "default": "mdi:counter"
+      },
+      "validation_errors": {
+        "default": "mdi:alert-circle-outline"
+      },
+      "last_change": {
+        "default": "mdi:history"
+      }
+    }
+  },
+  "services": {
+    "reload": {
+      "service": "mdi:reload"
+    },
+    "create_sentence": {
+      "service": "mdi:text-box-plus-outline"
+    },
+    "update_sentence": {
+      "service": "mdi:text-box-edit-outline"
+    },
+    "delete_sentence": {
+      "service": "mdi:text-box-minus-outline"
+    },
+    "list_sentences": {
+      "service": "mdi:format-list-bulleted"
+    }
+  }
+}

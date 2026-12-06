@@ -23,7 +23,6 @@ class SentenceReloadButton(ButtonEntity):
     _attr_has_entity_name = True
     _attr_translation_key = "reload"
     _attr_entity_category = EntityCategory.CONFIG
-    _attr_icon = "mdi:reload"
 
     def __init__(self, entry: ConfigEntry) -> None:
         self._attr_unique_id = f"{entry.entry_id}_reload"
