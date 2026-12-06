@@ -45,4 +45,12 @@ async function renderAll(source) {
   return out;
 }
 
-module.exports = { renderAll, CASES };
+// The stylesheet is the same in every case and is stored once.
+function toGolden(renders) {
+  const styles = new Set(Object.values(renders).map(html => html.slice(0, html.indexOf('</style>') + 8)));
+  if (styles.size !== 1) throw new Error('expected one stylesheet for every case');
+  const [style] = styles;
+  return { style, cases: Object.fromEntries(Object.entries(renders).map(([name, html]) => [name, html.slice(style.length)])) };
+}
+
+module.exports = { renderAll, toGolden, CASES };

@@ -5,8 +5,7 @@
 // registration. Synthetic hass only; no live HA.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { execFileSync } = require('node:child_process');
-const { readFileSync, writeFileSync } = require('node:fs');
+const { readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
 const { JSDOM, VirtualConsole } = require('jsdom');
 const installDialogHarness = require('./helpers/native-dialog.cjs');
@@ -112,20 +111,9 @@ test('button, tile, compact and full grids come from the layout module', t => {
 });
 
 // Golden render of 5.3.1 (bffa895). CI checks out without history, so the
-// baseline is a fixture; regenerate with WRITE_LEGACY_GOLDEN=1 in a full clone.
-// The stylesheet is the same in every case and is stored once.
+// baseline is a fixture written by scripts/write-legacy-golden.cjs.
 const LEGACY_GOLDEN = resolve(__dirname, 'fixtures/sm-5.3.1-full.json');
 test('legacy full card renders byte for byte like 5.3.1 without variant', async () => {
-  const split = renders => {
-    const style = new Set(Object.values(renders).map(html => html.slice(0, html.indexOf('</style>') + 8)));
-    assert.equal(style.size, 1, 'one stylesheet for every case');
-    const [css] = style;
-    return { style: css, cases: Object.fromEntries(Object.entries(renders).map(([name, html]) => [name, html.slice(css.length)])) };
-  };
-  if (process.env.WRITE_LEGACY_GOLDEN === '1') {
-    const previous = execFileSync('git', ['show', `bffa895:${ENTRY}`], { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 26 });
-    writeFileSync(LEGACY_GOLDEN, JSON.stringify(split(await renderAll(previous)), null, 1) + '\n');
-  }
   const golden = JSON.parse(readFileSync(LEGACY_GOLDEN, 'utf8'));
   const current = await renderAll(source);
   assert.deepEqual(Object.keys(current), Object.keys(golden.cases));
