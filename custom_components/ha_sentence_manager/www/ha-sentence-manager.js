@@ -1617,6 +1617,181 @@ function _configuredSentenceTabs(config) {
   return tabs.length ? tabs : _SENTENCE_TABS;
 }
 
+// ===== Card sizes (5.4.0) =====
+// button / tile / compact / full from the shared layout module. Without
+// `variant` the full card renders exactly as in 5.3.
+const SM_LAYOUT_API = createCardLayoutV1();
+const SM_TAG = 'ha-sentence-manager';
+const SM_DOMAIN = 'ha_sentence_manager';
+const SM_FULL_GRID = { columns: 12, min_rows: 3, min_columns: 6 };
+const SM_SMALL_VARIANTS = ['button', 'tile', 'compact'];
+const SM_LAYOUT = {
+  tabs: _SENTENCE_TABS, defaultTab: 'ha-sentences',
+  tabLabels: Object.fromEntries(_SENTENCE_TABS.map(tab => [tab, { en: _SENTENCE_TAB_LABELS[tab].en, pl: _SENTENCE_TAB_LABELS[tab].pl }])),
+  quickActions: [{ id: 'reload', label: { en: 'Reload sentences', pl: 'Przeładuj zdania' }, default: true }],
+  // Keys read before 5.4 keep their tolerant handling and never throw.
+  lenientKeys: ['title', 'tabs', 'default_tab', 'show_help', 'show_support', 'compact'],
+  // compact was never a Sentence Manager option: compact: true without a size keeps the full card.
+  legacyCompact: { grid: { ...SM_FULL_GRID }, cardSize: 6 },
+  fullGrid: SM_FULL_GRID, fullCardSize: 6, compactCardSize: 3,
+  summary: hass => smSummary(hass),
+};
+const SM_SMALL_CSS = `:host{display:block;block-size:100%;font-family:var(--ha-font-family-body,var(--paper-font-body1_-_font-family,inherit))}
+[data-sm-small]{block-size:100%}
+.hat-l-line.sm-line{display:flex;align-items:baseline}
+.sm-line .hat-l-value{flex:0 1 auto;min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sm-parts{display:flex;flex-wrap:wrap;align-content:flex-start;overflow:hidden;min-inline-size:0}
+.hat-l-line .sm-parts{flex:1 1 0;block-size:16px}
+.hat-l-summary.sm-parts{block-size:20px}
+.hat-l-line .hat-l-secondary.sm-parts::before{content:none}
+.sm-part{flex:0 1 auto;min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hat-l-line .sm-part::before,.sm-part+.sm-part::before{content:"·";padding-inline:.35em}
+.sm-part[data-kind=error]{color:var(--error-color);font-weight:600}
+.sm-v-short{display:none;align-items:center;gap:2px;font-weight:600;color:var(--primary-text-color);--mdc-icon-size:16px}
+.sm-v-short ha-icon{display:none;color:var(--hat-l-state)}
+@container (max-width:140px){.hat-l-line .hat-l-value{display:none}.sm-v-short{display:inline-flex}}
+@container (max-width:90px){.sm-v-short ha-icon{display:inline-flex}}`;
+const smLanguage = hass => String(hass?.language || hass?.locale?.language || '').startsWith('pl') ? 'pl' : 'en';
+const smCount = state => {
+  if (!state || typeof state.state !== 'string' || !/^\d+$/.test(state.state)) return null;
+  const value = Number(state.state);
+  return Number.isSafeInteger(value) ? value : null;
+};
+const smIsoTime = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value) && Number.isFinite(Date.parse(value)) ? value : null;
+
+// Sentence Manager entities, found by platform and translation_key (never
+// by entity_id, which follows the user's language). Cached per registry object.
+const SM_ENTITY_KEYS = {
+  count: ['sensor', 'sentence_count'], errors: ['sensor', 'validation_errors'],
+  problem: ['binary_sensor', 'validation_problem'], lastChange: ['sensor', 'last_change'],
+};
+const smEntityIndex = new WeakMap();
+function smEntities(hass) {
+  const registry = hass?.entities;
+  if (!registry || typeof registry !== 'object') return null;
+  let index = smEntityIndex.get(registry);
+  if (!index) {
+    const own = Object.values(registry).filter(item => item && item.platform === SM_DOMAIN && typeof item.entity_id === 'string');
+    index = {};
+    for (const [name, [domain, key]] of Object.entries(SM_ENTITY_KEYS)) {
+      index[name] = own.find(item => item.translation_key === key && item.entity_id.startsWith(domain + '.'))?.entity_id || null;
+    }
+    smEntityIndex.set(registry, index);
+  }
+  return index;
+}
+
+// What every household member can read: the integration's entities only.
+// Never a WebSocket call. count = managed sentence entries; errors = managed
+// templates or files Assist cannot load (each one stops Assist in its language).
+function smSummaryData(hass) {
+  const states = hass?.states || {};
+  const index = smEntities(hass);
+  if (!index || !(index.count || index.errors || index.problem)) return { source: 'none' };
+  const read = id => id ? smCount(states[id]) : null;
+  const problem = index.problem ? states[index.problem]?.state : undefined;
+  return { source: 'entities', count: read(index.count), errors: read(index.errors),
+    problem: problem === 'on' ? true : problem === 'off' ? false : null,
+    changed: index.lastChange ? smIsoTime(states[index.lastChange]?.state) : null };
+}
+function smPlural(count, pl, forms) {
+  if (!pl) return `${count} ${count === 1 ? forms[0] : forms[1]}`;
+  const few = count % 10 >= 2 && count % 10 <= 4 && !(count % 100 >= 12 && count % 100 <= 14);
+  return `${count} ${count === 1 ? forms[0] : few ? forms[1] : forms[2]}`;
+}
+// Clock of the last change in the user's HA time settings; a date is added
+// when it is more than 20 hours away.
+function smClock(hass, stamp, now = Date.now()) {
+  const date = new Date(stamp);
+  if (!Number.isFinite(date.getTime())) return '';
+  const options = { hour: '2-digit', minute: '2-digit' };
+  const format = hass?.locale?.time_format;
+  if (format === '12') options.hourCycle = 'h12';
+  else if (format === '24') options.hourCycle = 'h23';
+  if (Math.abs(now - date.getTime()) > 20 * 3600000) { options.day = 'numeric'; options.month = 'short'; }
+  const zone = hass?.locale?.time_zone === 'local' ? null : hass?.config?.time_zone;
+  const language = hass?.locale?.language || hass?.language || 'en';
+  for (const attempt of [{ ...options, ...(zone ? { timeZone: zone } : {}) }, options]) {
+    try { return new Intl.DateTimeFormat(language, attempt).format(date); } catch (_) { /* next attempt */ }
+  }
+  return '';
+}
+const SM_WORDS = {
+  en: { name: 'Sentences', loading: 'Loading…', notSetUp: 'Not set up', notSetUpSpoken: 'the Sentence Manager integration is not set up',
+    noData: 'No data', noDataSpoken: 'sentence data not available',
+    sentences: n => smPlural(n, false, ['sentence', 'sentences']),
+    errors: n => smPlural(n, false, ['validation error', 'validation errors']), problem: 'validation problem',
+    valid: 'no validation errors', unchecked: 'validation not available', changed: 'changed' },
+  pl: { name: 'Zdania', loading: 'Wczytywanie…', notSetUp: 'Nieskonfigurowane', notSetUpSpoken: 'integracja Sentence Manager nie jest skonfigurowana',
+    noData: 'Brak danych', noDataSpoken: 'dane zdań są niedostępne',
+    sentences: n => smPlural(n, true, ['zdanie', 'zdania', 'zdań']),
+    errors: n => `${smPlural(n, true, ['błąd', 'błędy', 'błędów'])} walidacji`, problem: 'problem walidacji',
+    valid: 'bez błędów walidacji', unchecked: 'walidacja niedostępna', changed: 'zmieniono' },
+};
+// One summary for the button, tile and compact sizes. The value is the number
+// of managed sentences; validation errors are a separate part and the only
+// reason for red. Without validation data the state stays neutral. `detail`
+// is the full breakdown (aria-label and tooltip); `short` is the narrow
+// (<=140 px) value: the number with the state icon.
+function smSummary(hass, options = {}) {
+  const w = SM_WORDS[smLanguage(hass)];
+  const name = w.name;
+  const actions = Array.isArray(options.actions) ? options.actions : [];
+  if (!hass?.states) return { icon: 'mdi:text-box-outline', name, value: w.loading, secondary: '', parts: [], state: 'idle', actions: [], detail: w.loading, short: { text: '…', icon: '' } };
+  const data = smSummaryData(hass);
+  if (data.source === 'none') {
+    return { icon: 'mdi:text-box-outline', name, value: w.notSetUp, secondary: '', parts: [], state: 'idle', actions, detail: w.notSetUpSpoken, short: { text: '—', icon: '' } };
+  }
+  const count = data.count;
+  const errors = data.errors !== null ? data.errors : null;
+  const failing = errors !== null ? errors > 0 : data.problem === true;
+  const checked = errors !== null || data.problem !== null;
+  const value = count !== null ? w.sentences(count) : w.noData;
+  const parts = [];
+  if (failing) parts.push({ kind: 'error', text: errors > 0 ? w.errors(errors) : w.problem });
+  else if (checked) parts.push({ kind: 'ok', text: w.valid });
+  const clock = data.changed ? smClock(hass, data.changed) : '';
+  if (clock) parts.push({ kind: 'info', text: `${w.changed} ${clock}` });
+  const spoken = [count !== null ? w.sentences(count) : w.noDataSpoken,
+    failing ? (errors > 0 ? w.errors(errors) : w.problem) : checked ? w.valid : w.unchecked];
+  if (clock) spoken.push(`${w.changed} ${clock}`);
+  const state = failing ? 'error' : count !== null && checked ? 'ok' : 'idle';
+  const icon = state === 'error' ? 'mdi:text-box-remove-outline' : state === 'ok' ? 'mdi:text-box-check-outline' : 'mdi:text-box-outline';
+  const short = { text: count !== null ? String(count) : '—', icon: state === 'error' ? 'mdi:alert-circle' : state === 'ok' ? 'mdi:check-circle' : '' };
+  return { icon, name, value, secondary: parts.map(part => part.text).join(' · '), parts, state, actions, detail: spoken.join(', '), short };
+}
+// Decorates the module's summary markup: the full breakdown as aria-label and
+// tooltip, the secondary parts as separate items (a part that does not fit is
+// dropped whole, from the right) and the narrow value.
+function smDecorateSmall(host, summary, name) {
+  const open = host.querySelector('[data-hat-open]');
+  const label = `${name || summary.name}: ${summary.detail}`;
+  if (open) { open.setAttribute('aria-label', label); open.setAttribute('title', label); }
+  const doc = host.ownerDocument;
+  const fill = (node, parts) => {
+    if (!node || !parts.length) return;
+    node.classList.add('sm-parts');
+    node.replaceChildren(...parts.map(part => {
+      const span = doc.createElement('span');
+      span.className = 'sm-part'; span.dataset.kind = part.kind; span.textContent = part.text;
+      return span;
+    }));
+  };
+  const line = host.querySelector('.hat-l-line');
+  const secondary = line?.querySelector('.hat-l-secondary');
+  if (secondary) { line.classList.add('sm-line'); fill(secondary, summary.parts); }
+  fill(host.querySelector('.hat-l-summary'), summary.parts);
+  const valueNode = line?.querySelector('.hat-l-value');
+  if (valueNode && summary.short) {
+    const short = doc.createElement('span');
+    short.className = 'sm-v-short';
+    short.setAttribute('aria-hidden', 'true');
+    if (summary.short.icon) { const icon = doc.createElement('ha-icon'); icon.setAttribute('icon', summary.short.icon); short.append(icon); }
+    short.append(doc.createTextNode(summary.short.text));
+    valueNode.after(short);
+  }
+}
+
 class HASentenceManager extends HTMLElement {
   constructor() {
     super();
@@ -1707,16 +1882,37 @@ class HASentenceManager extends HTMLElement {
   }
 
   setConfig(config) {
+    // DB1 keys (variant, appearance, actions, ...) are validated by the shared
+    // layout module and may throw; keys read before 5.4 never throw.
+    const safeConfig = config && typeof config === 'object' && !Array.isArray(config) ? config : {};
+    const layout = SM_LAYOUT_API.normalizeCardLayoutConfig(safeConfig, SM_LAYOUT);
+    const wasSmall = this._isSmall();
+    this._raw = safeConfig;
+    this._layout = layout;
+    if (this._isSmall()) {
+      // Small sizes read entity states only: the full card's reads, timers and
+      // listeners stop, and the summary replaces its markup.
+      this.config = safeConfig;
+      if (!wasSmall && this.isConnected) this._leaveFullCard();
+      if (this._hass && this.isConnected) this._renderSmall();
+      return;
+    }
+    if (wasSmall) this._leaveSmallCard();
     const previousTab = this.currentTab;
     const previousDefault = this.config.default_tab;
-    this.config = config;
-    const tabs = _configuredSentenceTabs(config);
-    if (config.default_tab !== previousDefault || !tabs.includes(this.currentTab)) {
-      this.currentTab = tabs.includes(config.default_tab) ? config.default_tab : tabs[0];
+    this.config = safeConfig;
+    const tabs = _configuredSentenceTabs(safeConfig);
+    if (safeConfig.default_tab !== previousDefault || !tabs.includes(this.currentTab)) {
+      this.currentTab = tabs.includes(safeConfig.default_tab) ? safeConfig.default_tab : tabs[0];
     }
     if (!tabs.includes('editor')) {
       this.editingId = null;
       this.editingIndex = null;
+    }
+    if (wasSmall) {
+      // A size change from the small summary starts the full card as a new connection.
+      this._enterFullCard();
+      return;
     }
     if (this.currentTab === previousTab) this._renderPreservingDrafts();
     else this.render();
@@ -1724,6 +1920,14 @@ class HASentenceManager extends HTMLElement {
   }
 
   set hass(hass) {
+    if (this._isSmall()) {
+      // Small sizes read entity states only: no sentence read and no WebSocket call.
+      this._hass = hass;
+      if (hass?.language) this._lang = hass.language.startsWith('pl') ? 'pl' : 'en';
+      if (this._fullDialog?.isConnected) this._fullDialog.hass = hass; else this._fullDialog = null;
+      if (hass && this.isConnected) this._renderSmall();
+      return;
+    }
     if (hass) this._reportDisposed = false;
     const previousLanguage = this._lang;
     // Theme luminance reads computed CSS. Only a new HA themes object or a
@@ -2000,9 +2204,123 @@ class HASentenceManager extends HTMLElement {
     return document.createElement('ha-sentence-manager-editor');
   }
 
-  getCardSize() { return 6; }
+  getCardSize() { return SM_LAYOUT_API.cardSize(this._layout || { variant: null }, SM_LAYOUT); }
 
-  getGridOptions() { return { columns: 12, min_rows: 3, min_columns: 6 }; }
+  getGridOptions() { return SM_LAYOUT_API.cardGridOptions(this._layout || { variant: null }, SM_LAYOUT); }
+
+  _isSmall() { return SM_SMALL_VARIANTS.includes(this._layout?.variant); }
+
+  // Full card -> small summary while connected: the same teardown as a real
+  // disconnect (reads fenced, timers, listeners and the report stopped), but
+  // hass stays so the summary renders at once.
+  _leaveFullCard() {
+    const hass = this._hass;
+    this.ownerDocument.removeEventListener('visibilitychange', this._visibilityHandler);
+    this._tabResizeObserver?.disconnect(); this._tabResizeObserver = null; this._tabContainerWidth = null; this.removeAttribute('data-responsive-tabs-observed');
+    this._destroySentenceReport();
+    this._invalidateSession();
+    this._sentenceUserId = undefined;
+    this._firstHassRender = false;
+    this._lastHtml = null;
+    this.shadowRoot?.replaceChildren();
+    this._renderedMode = null;
+    this._hass = hass;
+  }
+
+  _leaveSmallCard() {
+    this._unbindSmall?.(); this._unbindSmall = null;
+    this._lastSmallHtml = null; this._renderedMode = null;
+    if (this._fullDialog?.isConnected) this._fullDialog.close();
+    this._fullDialog = null;
+    this.shadowRoot?.replaceChildren();
+  }
+
+  // Small summary -> full card: hand hass over as on a first connection, so
+  // the full card loads its sentences once.
+  _enterFullCard() {
+    const hass = this._hass;
+    this._hass = null;
+    this._sentenceUserId = undefined;
+    this._sentencesLoaded = false;
+    this._firstHassRender = false;
+    this._themeApplied = false;
+    if (this.isConnected) this.connectedCallback();
+    if (hass) this.hass = hass;
+  }
+
+  // Administrator only, and only when ha_sentence_manager.reload exists.
+  _smallActions() {
+    const hass = this._hass;
+    if (hass?.user?.is_admin !== true || !hass.services?.[SM_DOMAIN]?.reload) return [];
+    const pl = this._lang === 'pl';
+    return [{ id: 'reload', label: pl ? 'Przeładuj zdania' : 'Reload sentences', icon: 'mdi:reload', disabled: !!this._smallReloadBusy }];
+  }
+
+  _smallGesture(which) {
+    const descriptor = SM_LAYOUT_API.tapAction(this._layout, which);
+    if (descriptor.kind === 'open-full') {
+      const title = typeof this._raw?.title === 'string' && this._raw.title.trim() ? this._raw.title : 'Sentence Manager';
+      this._fullDialog = SM_LAYOUT_API.openFullCardDialog(this, SM_TAG, SM_LAYOUT_API.fullConfigFor(this._raw), { hass: this._hass, title, language: this._lang });
+      return true;
+    }
+    return SM_LAYOUT_API.fireTapAction(this, descriptor, null);
+  }
+
+  _renderSmall() {
+    const root = this.shadowRoot || this.attachShadow({ mode: 'open' });
+    if (this._renderedMode !== 'small' || !root.querySelector('[data-sm-small]')) {
+      this._unbindSmall?.(); this._unbindSmall = null;
+      root.innerHTML = `<style>${SM_LAYOUT_API.layoutCss}${SM_SMALL_CSS}</style><div data-sm-small></div>`;
+      this._renderedMode = 'small'; this._lastSmallHtml = null;
+    }
+    const host = root.querySelector('[data-sm-small]');
+    const summary = smSummary(this._hass, { actions: this._smallActions() });
+    const markup = SM_LAYOUT_API.renderSummary(this._layout, summary, _esc);
+    const html = `${markup}\u0000${JSON.stringify([summary.detail, summary.parts, summary.short])}`;
+    if (html === this._lastSmallHtml) return;
+    const active = root.activeElement;
+    const focusAction = active?.dataset?.hatAction || this._smallRefocus || null;
+    const focusOpen = active?.hasAttribute?.('data-hat-open');
+    this._unbindSmall?.();
+    this._lastSmallHtml = html;
+    host.innerHTML = markup;
+    smDecorateSmall(host, summary, typeof this._layout?.name === 'string' && this._layout.name ? this._layout.name : '');
+    const open = host.querySelector('[data-hat-open]');
+    const gesture = which => SM_LAYOUT_API.tapAction(this._layout, which).kind !== 'none' ? () => this._smallGesture(which) : undefined;
+    this._unbindSmall = open ? SM_LAYOUT_API.bindCardActions(open, { tap: () => this._smallGesture('tap'), hold: gesture('hold'), doubleTap: gesture('double_tap') }) : null;
+    host.querySelectorAll('[data-hat-action]').forEach(button => button.addEventListener('click', event => {
+      event.stopPropagation();
+      if (button.dataset.hatAction === 'reload') this._smallReload();
+    }));
+    const action = focusAction ? host.querySelector(`[data-hat-action="${focusAction.replace(/[^a-z0-9_]/g, '')}"]`) : null;
+    // A busy (disabled) action cannot hold focus; it gets it back when enabled.
+    this._smallRefocus = action?.disabled ? focusAction : null;
+    const refocus = action && !action.disabled ? action : focusOpen ? open : null;
+    refocus?.focus({ preventScroll: true });
+  }
+
+  // Reloading makes Assist use the sentence files as they are on disk, so it
+  // asks first. It calls the administrator service; nothing else is written.
+  async _smallReload() {
+    const hass = this._hass;
+    if (this._smallReloadBusy || hass?.user?.is_admin !== true || !hass.services?.[SM_DOMAIN]?.reload) return;
+    const pl = this._lang === 'pl';
+    const view = this.ownerDocument.defaultView;
+    const question = pl
+      ? 'Przeładować teraz własne zdania w Assist? Komendy głosowe zaczną używać plików zdań w obecnej postaci.'
+      : 'Reload custom sentences in Assist now? Voice commands will use the sentence files as they are now.';
+    if (!view.confirm(question)) return;
+    this._smallReloadBusy = true;
+    this._renderSmall();
+    let ok = false;
+    try { await hass.callService(SM_DOMAIN, 'reload', {}); ok = true; } catch (_) { ok = false; }
+    this._smallReloadBusy = false;
+    if (!this.isConnected || !this._isSmall()) return;
+    this._renderSmall();
+    this.dispatchEvent(new CustomEvent('hass-notification', { bubbles: true, composed: true, detail: {
+      message: ok ? (pl ? 'Zdania przeładowane.' : 'Sentences reloaded.')
+        : (pl ? 'Nie udało się przeładować zdań.' : 'The sentences could not be reloaded.') } }));
+  }
 
   static getStubConfig() {
     return {
@@ -3092,6 +3410,10 @@ class HASentenceManager extends HTMLElement {
   }
 
   render() {
+    if (this._isSmall()) {
+      if (this._hass && this.isConnected) this._renderSmall();
+      return;
+    }
     this._syncSentenceReportState();
     if (!this._hass) return;
     const tabs = _configuredSentenceTabs(this.config);
@@ -3111,9 +3433,9 @@ class HASentenceManager extends HTMLElement {
     const container = document.createElement('div');
     container.className = 'card';
     container.innerHTML = `
-      <div class="card-header">
+      ${this._layout?.show_header === false ? '' : `<div class="card-header">
         <h1 class="card-title">${_esc(this.config.title) || 'Sentence Manager'}</h1>
-      </div>
+      </div>`}
 
       ${this.config.show_help === false ? '' : `<details class="tip-banner" id="tip-banner" ${this._tipsOpen ? 'open' : ''}>
         <summary class="tip-banner-title" id="tip-banner-summary">💡 ${this._lang === 'pl' ? 'Jak działają komendy głosowe?' : 'How do voice commands work?'}</summary>
@@ -5214,6 +5536,10 @@ ${_RESPONSIVE_CONTROL_CSS}
   }
 
   connectedCallback() {
+    if (this._isSmall()) {
+      if (this._hass) this._renderSmall();
+      return;
+    }
     this._disconnectPending = false;
     this._reportDisposed = false;
     if (this._hass) this._applyTheme(this._hass);
@@ -5234,6 +5560,12 @@ ${_RESPONSIVE_CONTROL_CSS}
   }
 
   disconnectedCallback() {
+    if (this._isSmall()) {
+      this._unbindSmall?.();
+      this._unbindSmall = null;
+      this._lastSmallHtml = null;
+      return;
+    }
     this._disconnectPending = true;
     this.ownerDocument.removeEventListener('visibilitychange', this._visibilityHandler);
     this._tabResizeObserver?.disconnect(); this._tabResizeObserver = null; this._tabContainerWidth = null; this.removeAttribute('data-responsive-tabs-observed');
@@ -5358,158 +5690,102 @@ ${_RESPONSIVE_CONTROL_CSS}
 
 }
 
-if (!customElements.get('ha-sentence-manager')) { customElements.define('ha-sentence-manager', HASentenceManager); }
-;
+SM_LAYOUT_API.registerCardOnce(window, 'ha-sentence-manager', HASentenceManager, {
+  type: 'ha-sentence-manager', name: 'HA Sentence Manager', description: 'Manage voice assistant sentences and intents',
+  preview: false, documentationURL: 'https://github.com/MacSiem/ha-sentence-manager',
+});
 
+// Visual editor: Home Assistant's own form with the shared layout schema
+// (size, title, tabs, appearance, interactions) plus the Assist language.
+// The saved YAML stays minimal; keys the form does not own are kept.
+const SM_FORM_DEFAULTS = ['show_header', 'show_icon', 'show_name', 'show_state', 'appearance', 'accent', 'quick_actions'];
+const smSameValue = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 class HASentenceManagerEditor extends HTMLElement {
-  setConfig(config) {
-    this.config = { ...config };
-    if (this.isConnected) {
-      for (const key of ['title', 'language']) {
-        const input = this.querySelector(`#${key}`);
-        const value = String(this.config[key] ?? (key === 'title' ? 'Sentence Manager' : 'en'));
-        if (input && input.value !== value) input.value = value;
-      }
-      this._updateTabSettings();
-      this._updateLabels();
-    }
+  constructor() {
+    super();
+    this.attachShadow({ mode: 'open' });
+    this._config = {};
   }
-
+  setConfig(config) {
+    this._config = config && typeof config === 'object' && !Array.isArray(config) ? { ...config } : {};
+    this._render();
+  }
   set hass(hass) {
     this._hass = hass;
-    this._updateLabels();
+    this._render();
   }
-
-  _updateLabels() {
-    // The card language config selects Assist content; editor copy follows HA's UI locale.
-    const language = this._hass?.language || navigator.language || 'en';
-    const pl = language.startsWith('pl');
-    const labels = {
-      'h2': pl ? 'Konfiguracja Sentence Manager' : 'Sentence Manager Configuration',
-      'p': pl ? 'Podstawowa konfiguracja karty. Większość ustawień jest dostępna w interfejsie karty.' : 'Basic card configuration. Most settings are managed within the card interface.',
-      '[data-label="title"]': pl ? 'Tytuł:' : 'Title:',
-      '[data-label="language"]': pl ? 'Język:' : 'Language:',
-      '[data-label="default_tab"]': pl ? 'Zakładka startowa' : 'Default tab',
-      '[data-label="tabs"]': pl ? 'Widoczne zakładki' : 'Visible tabs',
-      '[data-label="show_help"]': pl ? 'Pokaż pomoc' : 'Show help',
-      '#default_tab option[value=""]': pl ? 'Automatycznie' : 'Automatic',
-    };
-    for (const tab of _SENTENCE_TABS) {
-      const label = _SENTENCE_TAB_LABELS[tab][pl ? 'pl' : 'en'];
-      labels[`[data-tab-label="${tab}"]`] = label;
-      labels[`#default_tab option[value="${tab}"]`] = label;
+  // The card language option selects Assist content; editor copy follows HA's UI locale.
+  _language() { return String(this._hass?.language || this._hass?.locale?.language || navigator.language || '').startsWith('pl') ? 'pl' : 'en'; }
+  _schema(language) {
+    return SM_LAYOUT_API.editorSchema(SM_LAYOUT, { language, config: this._shownTabs() }).map(item => item.name === 'content_group'
+      ? { ...item, schema: [...item.schema.slice(0, 1), { name: 'language', selector: { text: {} } }, ...item.schema.slice(1)] } : item);
+  }
+  // Tabs as the card shows them: unknown and repeated tab names are skipped,
+  // an empty or invalid list means every tab (the card's own rule since 5.3).
+  _shownTabs() {
+    const config = { ...this._config };
+    config.tabs = _configuredSentenceTabs(config);
+    if (!config.tabs.includes(config.default_tab)) config.default_tab = config.tabs[0];
+    return config;
+  }
+  // Defaults are shown as values so toggles and lists start in their real state.
+  _formData() {
+    let normalized = {};
+    try { normalized = SM_LAYOUT_API.normalizeCardLayoutConfig(this._config, SM_LAYOUT); } catch (_) { /* invalid YAML keeps its own message */ }
+    const shown = this._shownTabs();
+    const data = { ...this._config, tabs: shown.tabs, default_tab: shown.default_tab };
+    if (typeof data.title !== 'string') delete data.title;
+    if (typeof data.language !== 'string') delete data.language;
+    for (const key of SM_FORM_DEFAULTS) if (data[key] === undefined && normalized[key] !== undefined) data[key] = normalized[key];
+    // show_help and show_support were read as "anything but false" before 5.4.
+    for (const key of ['show_help', 'show_support']) if (typeof data[key] !== 'boolean') data[key] = this._config[key] !== false;
+    for (const key of ['tap_target', 'hold_action', 'double_tap_action']) if (data[key] === undefined && typeof normalized[key] === 'string') data[key] = normalized[key];
+    return data;
+  }
+  _merge(value) {
+    const previous = this._config, shown = this._shownTabs();
+    const config = SM_LAYOUT_API.mergeEditorValue(previous, value, SM_LAYOUT);
+    // Keys already in the YAML stay when the form did not change them, so
+    // choosing a size and clearing it again restores the YAML exactly.
+    // The form shows tabs, the first tab, show_help and show_support as the
+    // card reads them; an unchanged value keeps the YAML as it was written.
+    const tolerant = ['tabs', 'default_tab', 'show_help', 'show_support'];
+    for (const [key, item] of Object.entries(previous)) {
+      const formValue = key === 'tabs' || key === 'default_tab' ? shown[key]
+        : key === 'show_help' || key === 'show_support' ? item !== false : item;
+      if ((tolerant.includes(key) || !Object.prototype.hasOwnProperty.call(config, key)) && smSameValue(value[key], formValue)) config[key] = item;
     }
-    for (const [selector, text] of Object.entries(labels)) {
-      const label = this.querySelector(selector);
-      if (label && label.textContent !== text) label.textContent = text;
-    }
+    // A first tab the new tab list hides falls back to the first visible tab.
+    const visible = _configuredSentenceTabs(config);
+    if (!smSameValue(visible, shown.tabs) && Object.prototype.hasOwnProperty.call(config, 'default_tab') && !visible.includes(config.default_tab)) delete config.default_tab;
+    if (typeof config.language === 'string' && !config.language.trim()) delete config.language;
+    return config;
   }
-
-  _updateTabSettings() {
-    const config = this.config || {};
-    const tabs = _configuredSentenceTabs(config);
-    this.querySelector('#show_help').checked = config.show_help !== false;
-    for (const input of this.querySelectorAll('input[data-tab-setting]')) {
-      input.checked = tabs.includes(input.dataset.tabSetting);
-      input.disabled = input.checked && tabs.length === 1;
-    }
-    const select = this.querySelector('#default_tab');
-    for (const option of select.options) {
-      if (!option.value) continue;
-      option.disabled = !tabs.includes(option.value);
-      option.hidden = option.disabled;
-    }
-    select.value = tabs.includes(config.default_tab) ? config.default_tab : '';
-  }
-
-  _emitConfig(config) {
-    this.config = config;
-    this.dispatchEvent(new CustomEvent('config-changed', {
-      detail: { config: { ...config } }, bubbles: true, composed: true,
-    }));
-  }
-
-  connectedCallback() {
-    // Moving the editor in the DOM must not rebuild it (focus and typing stay).
-    if (!this.querySelector('#tabs')) this._render();
-  }
-
   _render() {
-    const _editorEscBase = (s) => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-    const _esc = (s) => _editorEscBase(String(s ?? ''));
-    this.innerHTML = `
-      <div style="padding: 20px;">
-        <h2>Sentence Manager Configuration</h2>
-        <p>Basic card configuration. Most settings are managed within the card interface.</p>
-        <div style="margin: 20px 0;">
-          <label style="display: block; margin-bottom: 10px;">
-            <span data-label="title">Title:</span>
-            <input type="text" id="title" style="box-sizing:border-box;min-height:44px;min-width:44px;max-width:100%;font:inherit;outline-color:var(--primary-color,#1769aa);outline-width:3px;outline-offset:2px;" placeholder="Sentence Manager" value="${_esc(this.config?.title || 'Sentence Manager')}">
-          </label>
-          <label style="display: block; margin-bottom: 10px;">
-            <span data-label="language">Language:</span>
-            <input type="text" id="language" style="box-sizing:border-box;min-height:44px;min-width:44px;max-width:100%;font:inherit;outline-color:var(--primary-color,#1769aa);outline-width:3px;outline-offset:2px;" placeholder="en" value="${_esc(this.config?.language || 'en')}">
-          </label>
-          <fieldset id="tabs" style="margin:12px 0;">
-            <legend data-label="tabs"></legend>
-            ${_SENTENCE_TABS.map(tab => `
-              <label style="display:flex;align-items:center;gap:8px;min-height:44px;">
-                <input type="checkbox" data-tab-setting="${tab}">
-                <span data-tab-label="${tab}"></span>
-              </label>`).join('')}
-          </fieldset>
-          <label style="display:block;margin-bottom:10px;">
-            <span data-label="default_tab"></span>
-            <select id="default_tab" style="min-height:44px;max-width:100%;font:inherit;">
-              <option value=""></option>
-              ${_SENTENCE_TABS.map(tab => `<option value="${tab}"></option>`).join('')}
-            </select>
-          </label>
-          <label style="display:flex;align-items:center;gap:8px;min-height:44px;">
-            <input type="checkbox" id="show_help">
-            <span data-label="show_help"></span>
-          </label>
-        </div>
-      </div>
-    `;
-    this._updateTabSettings();
-    this._updateLabels();
-    for (const key of ['title', 'language']) {
-      this.querySelector(`#${key}`).addEventListener('input', event => {
-        this._emitConfig({ ...this.config, [key]: event.target.value });
+    const language = this._language();
+    let form = this.shadowRoot.querySelector('ha-form');
+    if (!form) {
+      this.shadowRoot.innerHTML = '<style>:host{display:block}</style>';
+      form = document.createElement('ha-form');
+      form.addEventListener('value-changed', event => {
+        event.stopPropagation();
+        const config = this._merge(event.detail?.value || {});
+        this._config = config;
+        this._render();
+        this.dispatchEvent(new CustomEvent('config-changed', { detail: { config: { ...config } }, bubbles: true, composed: true }));
       });
+      this.shadowRoot.append(form);
     }
-    this.querySelector('#default_tab').addEventListener('change', event => {
-      const config = { ...this.config };
-      const tab = event.target.value;
-      if (_configuredSentenceTabs(config).includes(tab)) config.default_tab = tab;
-      else delete config.default_tab;
-      this._emitConfig(config);
-    });
-    this.querySelector('#tabs').addEventListener('change', event => {
-      const input = event.target;
-      const tab = input.dataset.tabSetting;
-      const current = _configuredSentenceTabs(this.config || {});
-      const tabs = input.checked ? [...new Set([...current, tab])] : current.filter(value => value !== tab);
-      if (!tabs.length) {
-        this._updateTabSettings();
-        return;
-      }
-      const config = { ...this.config, tabs };
-      if (!tabs.includes(config.default_tab)) delete config.default_tab;
-      this._emitConfig(config);
-      this._updateTabSettings();
-    });
-    this.querySelector('#show_help').addEventListener('change', event => {
-      this._emitConfig({ ...this.config, show_help: event.target.checked });
-    });
+    const pl = language === 'pl';
+    const labels = { ...SM_LAYOUT_API.editorLabels(language),
+      language: pl ? 'Język Assist (puste: język Home Assistanta)' : 'Assist language (empty: Home Assistant language)' };
+    form.hass = this._hass;
+    form.data = this._formData();
+    form.schema = this._schema(language);
+    form.computeLabel = item => labels[item.name] ?? item.name;
   }
-
+  connectedCallback() { this._render(); }
 }
-
-if (!customElements.get('ha-sentence-manager-editor')) { customElements.define('ha-sentence-manager-editor', HASentenceManagerEditor); };
+SM_LAYOUT_API.registerCardOnce(window, 'ha-sentence-manager-editor', HASentenceManagerEditor, null);
 
 })();
-
-window.customCards = window.customCards || [];
-if (!window.customCards.some(c => c && c.type === 'ha-sentence-manager')) window.customCards.push({ type: 'ha-sentence-manager', name: 'Sentence Manager', description: 'Manage voice assistant sentences and intents', preview: false });

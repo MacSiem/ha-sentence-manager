@@ -135,13 +135,12 @@ test('moving the card editor keeps its fields and focus instead of rebuilding th
     const editor = document.createElement('ha-sentence-manager-editor');
     editor.setConfig({ title: 'QA' });
     document.body.append(editor);
-    const input = editor.querySelector('#title');
-    input.focus();
+    const form = editor.shadowRoot.querySelector('ha-form');
     const host = document.createElement('div');
     document.body.append(host);
     host.append(editor);
-    assert.equal(editor.querySelector('#title'), input);
-    assert.equal(input.value, 'QA');
+    assert.equal(editor.shadowRoot.querySelector('ha-form'), form);
+    assert.equal(form.data.title, 'QA');
   } finally { dom.window.close(); }
 });
 

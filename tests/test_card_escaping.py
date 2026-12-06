@@ -51,7 +51,12 @@ class CardEscapingTests(unittest.TestCase):
         source = CARD_PATH.read_text(encoding="utf-8")
 
         self.assertIn("const _esc = (s) => _escBase(_asText(s));", source)
-        self.assertIn("const _esc = (s) => _editorEscBase(String(s ?? ''));", source)
+        # 5.4: the editor is Home Assistant's ha-form; config values reach it
+        # as data, never as HTML.
+        editor = source[source.index("class HASentenceManagerEditor"):]
+        self.assertIn("form.data = this._formData();", editor)
+        self.assertEqual(editor.count("innerHTML"), 1)
+        self.assertIn("this.shadowRoot.innerHTML = '<style>:host{display:block}</style>';", editor)
         for marker in ("SPLIT_TAGS", "deepFindAll", "injectAll", "__haToolsSplitDonateInjector", "window._haToolsEsc"):
             with self.subTest(marker=marker):
                 self.assertNotIn(marker, source)

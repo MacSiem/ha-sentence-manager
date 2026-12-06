@@ -123,8 +123,7 @@ test('visual editor round-trips options to HA and the live preview without repla
     const editor = window.customElements.get('ha-sentence-manager').getConfigElement();
     editor.setConfig(config);
     window.document.body.append(editor);
-    const select = editor.querySelector('#default_tab');
-    const help = editor.querySelector('#show_help');
+    const form = editor.shadowRoot.querySelector('ha-form');
     const events = [];
     editor.addEventListener('config-changed', event => {
       const updated = JSON.parse(JSON.stringify(event.detail.config));
@@ -132,40 +131,43 @@ test('visual editor round-trips options to HA and the live preview without repla
       editor.setConfig(updated);
       card.setConfig(updated);
     });
+    const emit = value => form.dispatchEvent(new window.CustomEvent('value-changed', { detail: { value } }));
+    const content = () => form.schema.find(item => item.name === 'content_group').schema;
 
-    select.focus();
     editor.hass = { language: 'pl-PL' };
-    assert.equal(window.document.activeElement, select);
-    assert.match(select.labels[0].textContent, /Zakładka startowa/);
-    assert.match(editor.querySelector('legend').textContent, /Widoczne zakładki/);
-    assert.match(help.labels[0].textContent, /Pokaż pomoc/);
-    assert.equal(select.options[select.selectedIndex].textContent, 'Test');
-    select.value = 'editor';
-    select.dispatchEvent(new window.Event('change', { bubbles: true }));
+    assert.equal(editor.shadowRoot.querySelector('ha-form'), form);
+    assert.equal(form.computeLabel({ name: 'default_tab' }), 'Pierwsza zakładka');
+    assert.equal(form.computeLabel({ name: 'tabs' }), 'Widoczne zakładki');
+    assert.equal(form.computeLabel({ name: 'show_help' }), 'Pokaż pomoc');
+    assert.deepEqual([...form.data.tabs], ['test', 'editor', 'list']);
+    assert.equal(form.data.default_tab, 'test');
+    assert.deepEqual([...content().find(item => item.name === 'default_tab').selector.select.options.map(option => option.value)].sort(), ['editor', 'list', 'test']);
+    emit({ ...form.data, default_tab: 'editor' });
     assertTabs(root, ['test', 'editor', 'list'], 'editor');
-    help.click();
+    emit({ ...form.data, show_help: false });
     assert.equal(root.getElementById('tip-banner'), null);
 
-    editor.querySelector('[data-tab-setting="editor"]').click();
+    emit({ ...form.data, tabs: ['test', 'list'] });
     assertTabs(root, ['test', 'list'], 'test');
-    assert.equal(select.value, '');
-    assert.equal(select.querySelector('[value="editor"]').disabled, true);
+    assert.equal(form.data.default_tab, 'test');
+    assert.deepEqual([...content().find(item => item.name === 'default_tab').selector.select.options.map(option => option.value)].sort(), ['list', 'test']);
     assert.deepEqual(events[2], {
       type: 'custom:ha-sentence-manager', title: 'Voice', tabs: ['test', 'list'],
       show_help: false, unknown: { keep: true },
     });
     editor.hass = { language: 'en' };
-    assert.equal(editor.querySelector('#default_tab'), select);
-    assert.match(select.labels[0].textContent, /Default tab/);
-    assert.match(help.labels[0].textContent, /Show help/);
+    assert.equal(editor.shadowRoot.querySelector('ha-form'), form);
+    assert.equal(form.computeLabel({ name: 'default_tab' }), 'First tab');
+    assert.equal(form.computeLabel({ name: 'show_help' }), 'Show help');
     assert.deepEqual(config.tabs, ['test', 'editor', 'list']);
     assert.equal(config.show_help, true);
 
-    editor.querySelector('[data-tab-setting="test"]').click();
+    emit({ ...form.data, tabs: ['list'] });
     assertTabs(root, ['list'], 'list');
-    const last = editor.querySelector('[data-tab-setting="list"]');
-    assert.equal(last.checked, true);
-    assert.equal(last.disabled, true);
+    // Clearing every tab means "all tabs", as the card has always read an empty list.
+    emit({ ...form.data, tabs: [] });
+    assertTabs(root, allTabs, 'list');
+    assert.equal(Object.hasOwn(events.at(-1), 'tabs'), false);
   } finally { dom.window.close(); }
 });
 
