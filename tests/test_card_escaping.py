@@ -42,7 +42,7 @@ class CardEscapingTests(unittest.TestCase):
         hacs = json.loads((ROOT / "hacs.json").read_text(encoding="utf-8"))
 
         self.assertIn(
-            "await hass.async_add_executor_job((www / CARD_FILENAME).is_file)",
+            "if not await hass.async_add_executor_job(card.is_file):",
             frontend_source,
         )
         self.assertEqual(hacs["homeassistant"], "2025.2.0")
