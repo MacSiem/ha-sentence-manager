@@ -1,5 +1,17 @@
 # Changelog
 
+## 5.4.0 (Unreleased)
+
+- Add three small card sizes for dashboards: `variant: button`, `tile` and `compact`. They show the number of saved sentences and, separately, any validation errors, and fit next to bubble or Mushroom buttons. A tap opens the full Sentence Manager in a dialog. Without `variant` the card looks and behaves exactly as before.
+- Household members see the small sizes from the integration's sensors, without any administrator request. The colour is red only when Assist cannot load a saved sentence or file; without validation data it stays neutral.
+- Administrators get a **Reload sentences** button on the small sizes. It asks for confirmation before reloading Assist sentences and reports whether the reload worked.
+- The visual card editor now covers every option: card size, style, icon, name, tap, hold and double tap actions, visible tabs, first tab, the Assist language, the help panel and the support link. Clearing the size returns the card to the full layout without losing the other settings.
+- Add a **Sentence validation problem** binary sensor and a diagnostic **Sentence validation errors** sensor. They check the saved sentence files the way Assist loads them and report counts only, never phrases or file names. Use them to get notified when a hand-edited file stops Assist from understanding a language.
+- The entry and error counters keep long-term statistics, and every entity has its own icon.
+- Download diagnostics for the integration: version, options and counts, without sentences, intents or file paths.
+- The browser picks up a new card version right after an update: the card URL now changes with the file content and the file is cached by the browser.
+- The card is listed as **HA Sentence Manager** in the dashboard card picker, with a link to the documentation, and loading the script twice no longer adds a second entry.
+
 ## 5.3.1 (2026-12-06)
 
 - The Test tab no longer runs the command it tests. It now only asks Home Assistant what the sentence matches and shows the intent, slots, target entities, the matched sentence template and whether it came from a built-in sentence, a custom sentence (with its file) or an automation sentence trigger. Lights, locks, covers and automations are left untouched, and the result states that nothing was executed.

@@ -6,6 +6,8 @@ Manage Home Assistant Assist custom sentences (intents, slots, responses) from a
 
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2025.2+-blue.svg?logo=homeassistant)](https://www.home-assistant.io/) [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE) [![Version](https://img.shields.io/github/v/release/MacSiem/ha-sentence-manager)](https://github.com/MacSiem/ha-sentence-manager/releases)
 
+Current version: **5.4.0**. Requires Home Assistant 2025.2 or later. Version 5.4.0 adds small card sizes for dashboards (see [Card sizes](#card-sizes)) and sentence validation sensors.
+
 ## How it works
 
 **Short version: install the integration, add the card, edit sentences.**
@@ -75,11 +77,65 @@ The server serializes its own executor operations, including writes pending acro
 type: custom:ha-sentence-manager
 ```
 
-The visual card editor can select and order the tabs, choose the default tab, and hide the help panel. The corresponding YAML options are `tabs`, `default_tab`, and `show_help`. With the default configuration, the card shows all six tabs and opens **HA Sentences**. If the selected default is hidden, the first enabled tab opens. `show_support: false` hides the administrator support link.
+The visual card editor can select and order the tabs, choose the default tab, set the Assist language and hide the help panel. The corresponding YAML options are `tabs`, `default_tab`, `language` and `show_help`; an empty `language` uses the Home Assistant language. With the default configuration, the card shows all six tabs and opens **HA Sentences**. If the selected default is hidden, the first enabled tab opens. `show_support: false` hides the administrator support link.
 
 The list searches phrases, intent names and responses. A failed read shows an error with Retry rather than an empty list. Household users can view and export saved sentences by default. Under **Settings → Devices & services → HA Sentence Manager → Configure**, an administrator can restrict access to selected household accounts or leave the selection empty for administrator-only access. The card updates after the access changes. Creating, editing, deleting, importing and reloading saved sentences require an administrator.
 
-The **Managed sentence entries** sensor counts saved entries. An entry can contain multiple phrases. The sensor is unavailable while reading fails or household access is restricted. The **Last sentence change** sensor shows when an entry was last created, changed or deleted through the card, the services or the WebSocket API (hand edits of the YAML files are not tracked); it follows the same access rule. The **Reload sentences** button reloads Assist sentences on demand and requires an administrator. All three belong to the **HA Sentence Manager** device.
+The **Managed sentence entries** sensor counts saved entries. An entry can contain multiple phrases. The sensor is unavailable while reading fails or household access is restricted. The **Last sentence change** sensor shows when an entry was last created, changed or deleted through the card, the services or the WebSocket API (hand edits of the YAML files are not tracked); it follows the same access rule. The **Reload sentences** button reloads Assist sentences on demand and requires an administrator. The validation sensors are described under [Services, entities and events](#services-entities-and-events). All of them belong to the **HA Sentence Manager** device.
+
+## Card sizes
+
+Without `variant` the card is the full Sentence Manager described below, exactly as before. For a dashboard row of small buttons choose a smaller size; a tap opens the full Sentence Manager in a dialog.
+
+| `variant` | Sections grid | Shows |
+|---|---|---|
+| `button` | 6 × 1 (min 3 columns) | Icon, name and the number of sentences; the validation result and the last change when there is room; a round reload button for administrators |
+| `tile` | 6 × 1 (min 3 columns, up to 2 rows) | Icon, name, the number of sentences, the validation result and the time of the last change |
+| `compact` | 12 columns, height to fit (min 2 rows) | Name, the number of sentences, a summary line and the reload action |
+| `full` | 12 columns | The full Sentence Manager |
+
+The value is the number of saved sentence entries, the same rows as on the Sentences tab; one entry can hold several phrases. Validation errors are shown as a separate part, for example `12 sentences · 2 validation errors`, and are never added to the number of sentences. The colour is red only when Assist cannot load a saved sentence or file, green when the saved sentences were checked without errors, and neutral when the validation sensors are not available. On very narrow cards (3 columns) only the number and a state icon are shown; the full breakdown is always in the tooltip and the screen reader label.
+
+The small sizes read the integration's sensors, so every household member sees them without any administrator request. When an administrator restricts reading under **Configure**, the sensors become unavailable and the small sizes show **No data**. Without the integration they show **Not set up**. **Reload sentences** appears only for administrators. It calls `ha_sentence_manager.reload`, asks for confirmation first because voice commands then use the sentence files as they are now, and shows whether the reload worked.
+
+A small button next to bubble or Mushroom buttons:
+
+```yaml
+type: custom:ha-sentence-manager
+variant: button
+appearance: pill
+grid_options:
+  columns: 3
+  rows: 1
+```
+
+A tile that opens the Test tab first:
+
+```yaml
+type: custom:ha-sentence-manager
+variant: tile
+tabs: [ha-sentences, test]
+default_tab: test
+```
+
+Layout options (all optional, also in the visual editor):
+
+| Option | Values | Default |
+|---|---|---|
+| `variant` | `button`, `tile`, `compact`, `full` | full card |
+| `tabs` | list of `ha-sentences`, `editor`, `list`, `test`, `export`, `actions` | all six |
+| `default_tab` | one of the visible tabs | `ha-sentences` |
+| `language` | an Assist language code such as `en` or `pl` | Home Assistant language |
+| `show_header` / `show_help` / `show_support` | `true` / `false` | `true` |
+| `appearance` | `card`, `flat`, `pill` | `card` |
+| `accent` | `state` (green / red / neutral), `theme` | `state` |
+| `icon`, `name` | an `mdi:` icon, text | text box icon, "Sentences" |
+| `show_icon` / `show_name` / `show_state` | `true` / `false` | `true` |
+| `tap_target` | `full`, `more-info` (with `tap_entity`), `navigate` (with `navigation_path`) | `full` |
+| `hold_action` / `double_tap_action` | `none`, `full`, `more-info`, `navigate` | `none` |
+| `quick_actions` | `[reload]` or `[]` | `[reload]` |
+
+`show_header: false` hides the title row of the full card. Small sizes use Home Assistant theme variables; `--ha-tools-card-background`, `--ha-tools-card-radius`, `--ha-tools-accent` and `--ha-tools-pill-height` override them per card or theme. An invalid layout option shows Home Assistant's configuration error for the card; the options that existed before 5.4.0 keep falling back to their defaults.
 
 ## Card tabs
 
@@ -115,8 +171,14 @@ Every sentence is checked with the same template parser Assist uses before anyth
 | `sensor.ha_sentence_manager_managed_sentence_entries` | Number of saved entries. |
 | `sensor.ha_sentence_manager_last_sentence_change` | Time of the last saved create, update or delete. |
 | `button.ha_sentence_manager_reload_sentences` | Reloads Assist sentences (administrators only). |
+| `binary_sensor.ha_sentence_manager_sentence_validation_problem` | On when Assist cannot load a saved sentence or one of the managed files. |
+| `sensor.ha_sentence_manager_sentence_validation_errors` | Diagnostic: number of saved sentences or managed files Assist cannot load. Its attributes split the count by kind (`unreadable_file`, `invalid_structure`, `blank_sentence`, `invalid_sentence_template`). |
 
 Your entity IDs can differ; check them under **Settings → Devices & services → HA Sentence Manager**.
+
+The validation sensors check the managed `ha_sentence_manager_*.yaml` files the way Assist loads them, every minute and after every saved change, so a hand edit that breaks a file shows up without opening the card. They report counts only, never phrases, intents or file names. One error can stop Assist from understanding every sentence in that language, so treat any error as a problem. The entry and error counters have a measurement state class, so Home Assistant keeps long-term statistics for them. Like the entry counter, the validation sensors are unavailable while an administrator restricts household reading. Entities created by 5.3 keep their entity and unique IDs.
+
+The integration's diagnostics download contains the version, whether household reading is open, the number of selected accounts, the counts and the validation counts by kind, with no sentences, intents, account names or file paths.
 
 Every saved change fires the `ha_sentence_manager_changed` event with `action` (`create`, `update` or `delete`), `sentence_id`, `language` and `intent`. The event context carries the user who made the change. Phrases, slots and responses are not included.
 

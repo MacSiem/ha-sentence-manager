@@ -1,4 +1,4 @@
-/* HA Tools split — ha-sentence-manager v5.3.1 — uses ha_sentence_manager integration via WS API */
+/* HA Tools split — ha-sentence-manager v5.4.0 — uses ha_sentence_manager integration via WS API */
 (function() {
 'use strict';
 

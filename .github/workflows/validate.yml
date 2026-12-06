@@ -35,6 +35,8 @@ jobs:
             fi
           done
           echo "a11y check done"
+      - name: Vendored shared modules
+        run: node scripts/sync-export-vendors.cjs
       - name: Runtime smoke (jsdom render)
         run: |
           npm install jsdom >/dev/null 2>&1
