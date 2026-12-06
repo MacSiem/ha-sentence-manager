@@ -11,6 +11,12 @@
       "runtimeSha256": "a2e0c85f7fcf097d602bb37002a1ad14e968ddb69327b95b61c1c7899b0dedfb",
       "upstream": "ha-config-auditor/shared/ha-tools-export.js",
       "upstreamCommit": "5a74b10b0beafc820c21e2f28597527006c7ec70"
+    },
+    "shared/ha-tools-card-layout.js": {
+      "sourceSha256": "63c748d9cce9dd07af85b92c508cb720ab616bd8aff2348e3fa59c0c72299617",
+      "version": "1.0.0",
+      "upstream": "ha-tools-shared/shared/ha-tools-card-layout.js",
+      "upstreamCommit": "b75c925d1bf3f26bedf04d46d859b155672b0721"
     }
   }
 }
