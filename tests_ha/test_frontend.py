@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
+from pathlib import Path
+from unittest.mock import patch
+
 from homeassistant.components import frontend
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
@@ -13,6 +17,10 @@ from custom_components.ha_sentence_manager.const import (
     PANEL_URL_PATH,
     VERSION,
 )
+
+CARD = Path(__file__).resolve().parents[1] / "custom_components" / DOMAIN / "www" / "ha-sentence-manager.js"
+# Long-lived browser caching is safe because the URL names the exact file.
+CARD_URL_VERSIONED = f"{CARD_URL}?v={VERSION}&h={hashlib.sha256(CARD.read_bytes()).hexdigest()[:12]}"
 
 
 async def _setup(hass: HomeAssistant) -> MockConfigEntry:
@@ -30,11 +38,20 @@ async def test_fresh_setup_registers_one_resource_and_admin_panel(hass: HomeAssi
     await _setup(hass)
     resources = list(hass.data["lovelace"].resources.async_items())
     assert [(item["url"], item["type"]) for item in resources] == [
-        (f"{CARD_URL}?v={VERSION}", "module")
+        (CARD_URL_VERSIONED, "module")
     ]
     panel = hass.data[frontend.DATA_PANELS][PANEL_URL_PATH]
     assert panel.require_admin is True
     assert panel.config["_panel_custom"]["name"] == "ha-sentence-manager"
+    assert panel.config["_panel_custom"]["module_url"] == CARD_URL_VERSIONED
+
+
+async def test_card_is_served_with_cache_headers(hass: HomeAssistant) -> None:
+    assert await async_setup_component(hass, "http", {})
+    with patch.object(hass.http, "async_register_static_paths", wraps=hass.http.async_register_static_paths) as register:
+        await _setup(hass)
+    [configs] = register.call_args.args
+    assert [(config.url_path, config.cache_headers) for config in configs] == [(f"/{DOMAIN}", True)]
 
 
 async def test_existing_hacs_resource_is_not_duplicated(hass: HomeAssistant) -> None:
@@ -55,7 +72,7 @@ async def test_upgrade_refreshes_versioned_resource(hass: HomeAssistant) -> None
     resources.loaded = True
     await resources.async_create_item({"res_type": "module", "url": f"{CARD_URL}?v=5.9.9"})
     await _setup(hass)
-    assert [item["url"] for item in resources.async_items()] == [f"{CARD_URL}?v={VERSION}"]
+    assert [item["url"] for item in resources.async_items()] == [CARD_URL_VERSIONED]
 
 
 async def test_taken_panel_path_survives_unload(hass: HomeAssistant) -> None:

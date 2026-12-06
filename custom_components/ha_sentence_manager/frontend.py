@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from pathlib import Path
 from typing import Any
@@ -24,11 +25,22 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 DATA_STATIC = "ha_sentence_manager_static_registered"
+DATA_CARD_HASH = "ha_sentence_manager_card_hash"
 
 
-def versioned_card_url() -> str:
-    """Return the cache-busting URL of the bundled card."""
-    return f"{CARD_URL}?v={VERSION}"
+def card_digest(path: Path) -> str:
+    """Short SHA-256 of the bundled card, used to bust browser caches."""
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+
+
+def versioned_card_url(hass: HomeAssistant | None = None) -> str:
+    """Return the cache-busting URL of the bundled card.
+
+    The static path is served with long-lived cache headers, so the URL
+    carries the version and the hash of the exact file being served.
+    """
+    digest = hass.data.get(DATA_CARD_HASH) if hass is not None else None
+    return f"{CARD_URL}?v={VERSION}" + (f"&h={digest}" if digest else "")
 
 
 async def async_register_static(hass: HomeAssistant) -> None:
@@ -36,10 +48,12 @@ async def async_register_static(hass: HomeAssistant) -> None:
     if hass.data.get(DATA_STATIC):
         return
     www = Path(__file__).parent / "www"
-    if not await hass.async_add_executor_job((www / CARD_FILENAME).is_file):
+    card = www / CARD_FILENAME
+    if not await hass.async_add_executor_job(card.is_file):
         raise FileNotFoundError(f"Bundled Sentence Manager card missing: {CARD_FILENAME}")
+    hass.data[DATA_CARD_HASH] = await hass.async_add_executor_job(card_digest, card)
     await hass.http.async_register_static_paths(
-        [StaticPathConfig(STATIC_URL_BASE, str(www), cache_headers=False)]
+        [StaticPathConfig(STATIC_URL_BASE, str(www), cache_headers=True)]
     )
     hass.data[DATA_STATIC] = True
 
@@ -82,7 +96,7 @@ async def async_register_card(hass: HomeAssistant) -> str:
     added so the element is not loaded twice. YAML-mode dashboards fall back to
     ``add_extra_js_url``. Returns how the card was registered.
     """
-    url = versioned_card_url()
+    url = versioned_card_url(hass)
     resources = _resources(hass)
     if resources is not None and hasattr(resources, "async_create_item") and _lovelace_mode(hass) != "yaml":
         if not getattr(resources, "loaded", True):
@@ -134,7 +148,7 @@ async def async_register_panel(hass: HomeAssistant) -> bool:
         webcomponent_name=CARD_ELEMENT,
         sidebar_title=PANEL_TITLE,
         sidebar_icon=PANEL_ICON,
-        module_url=versioned_card_url(),
+        module_url=versioned_card_url(hass),
         embed_iframe=False,
         require_admin=True,
         config={},
