@@ -1,6 +1,6 @@
 # Changelog
 
-## 5.3.1 (unreleased)
+## 5.3.1 (2026-12-06)
 
 - The Test tab no longer runs the command it tests. It now only asks Home Assistant what the sentence matches and shows the intent, slots, target entities, the matched sentence template and whether it came from a built-in sentence, a custom sentence (with its file) or an automation sentence trigger. Lights, locks, covers and automations are left untouched, and the result states that nothing was executed.
 - Show "No match" when no sentence or intent matches, and the closest intent with its unmatched slots as Partial.
