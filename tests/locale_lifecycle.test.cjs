@@ -80,7 +80,8 @@ test('a simultaneous role and locale change still removes privileged editing and
   card.hass = { ...hass, language: 'pl', user: { is_admin: false } };
   assert.equal(card.shadowRoot.querySelector('#trigger-input'), null);
   assert.equal(card.shadowRoot.querySelector('#save-btn'), null);
-  assert.match(card.shadowRoot.querySelector('.tab-content').textContent, /administrator/);
+  // 5.4.1: the Editor tab, which only held the read-only notice, is left out.
+  assert.equal(card.shadowRoot.querySelector('.tab-btn[data-tab="editor"]'), null);
   assert.equal(requests.length, 2);
   assert.equal(requests[1].type, 'ha_sentence_manager/list');
   await new Promise(resolve => setImmediate(resolve));

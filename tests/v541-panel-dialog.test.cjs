@@ -174,8 +174,10 @@ test('household member: administrator actions are left out, not disabled; Test s
   document.body.append(card);
   card.hass = hassFor({ admin: false });
   await flush();
+  // The Editor tab only held the read-only notice and is left out (5.4.1).
+  assert.deepEqual([...card.shadowRoot.querySelectorAll('.tab-btn')].map(button => button.dataset.tab), ['ha-sentences', 'list', 'test', 'export', 'actions']);
   const seen = [];
-  for (const tab of ['ha-sentences', 'editor', 'list', 'test', 'export']) {
+  for (const tab of ['ha-sentences', 'list', 'test', 'export']) {
     card.shadowRoot.querySelector(`.tab-btn[data-tab="${tab}"]`).click();
     await flush();
     const content = card.shadowRoot.querySelector('.tab-content');
@@ -190,4 +192,70 @@ test('household member: administrator actions are left out, not disabled; Test s
   card.shadowRoot.querySelector('.tab-btn[data-tab="test"]').click();
   await flush();
   assert.match(text(card.shadowRoot.querySelector('.tab-content')), /Nothing is executed/);
+});
+
+// Owner review 5.4.1: tab rows, a one-row collapsed help banner, and no
+// Editor tab for a household member. JSDOM has no layout; the widths are
+// checked on the live fit (390 and 1280 px).
+const fullCard = async (document, config, hass) => {
+  const card = document.createElement('ha-sentence-manager');
+  card.setConfig({ type: 'custom:ha-sentence-manager', ...config });
+  document.body.append(card);
+  card.hass = hass;
+  await flush();
+  return card;
+};
+const tabsOf = card => [...card.shadowRoot.querySelectorAll('.tabs .tab-btn')].map(button => button.dataset.tab);
+const activeOf = card => card.shadowRoot.querySelector('.tabs [aria-pressed="true"]')?.dataset.tab;
+
+test('narrow cards wrap the tabs into even rows without scrolling; the collapsed help banner is one row', async t => {
+  const { document } = shell(t);
+  const card = await fullCard(document, {}, hassFor());
+  const css = [...card.shadowRoot.children].find(node => node.localName === 'style').textContent;
+  const block = css.match(/\/\* 5\.4\.1 tab rows \*\/([\s\S]*?)\/\* end 5\.4\.1 tab rows \*\//)[1];
+  assert.match(block, /@container ha-tools-card \(280px <= width < 700px\)/);
+  assert.match(block, /grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/, 'six tabs as 3 + 3, five as 3 + 2');
+  assert.match(block, /nth-child\(4\):last-child[^{]*\{ grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/, 'four tabs as 2 + 2');
+  assert.match(block, /overflow-x:visible !important/, 'no horizontal scroll');
+  assert.match(block, /white-space:normal !important/, 'a long label wraps inside its cell instead of being cut off');
+  assert.ok(css.lastIndexOf('5.4.1 tab rows') > css.lastIndexOf('.tabs { flex-wrap:nowrap'), 'after the one-line rule it overrides');
+  assert.match(block, /\.tip-banner \{ padding-block:0 !important; \}/);
+  assert.match(block, /\.tip-banner\[open\] \{ padding-bottom:14px !important; \}/);
+  assert.match(block, /\.tip-banner > \.tip-banner-title \{ box-sizing:border-box; min-height:44px; margin:0; padding-block:11px; line-height:22px;/);
+  assert.equal(card.shadowRoot.getElementById('tip-banner').open, false);
+});
+
+test('household member: no Editor tab; a default or remembered Editor tab opens the next tab and comes back with the role', async t => {
+  const { document } = shell(t);
+  const member = hassFor({ admin: false }), admin = hassFor({ admin: true });
+  const byDefault = await fullCard(document, { default_tab: 'editor' }, member);
+  assert.deepEqual(tabsOf(byDefault), ['ha-sentences', 'list', 'test', 'export', 'actions']);
+  assert.equal(activeOf(byDefault), 'ha-sentences');
+  assert.equal(byDefault.shadowRoot.querySelector('.ht-tab-picker select, #ha-tools-tab-picker')?.querySelector('option[value="editor"]') ?? null, null);
+  byDefault.hass = admin;
+  await flush();
+  assert.equal(activeOf(byDefault), 'editor', 'the configured default comes back for an administrator');
+
+  const remembered = await fullCard(document, {}, admin);
+  remembered.shadowRoot.querySelector('.tab-btn[data-tab="editor"]').click();
+  await flush();
+  remembered.hass = member;
+  await flush();
+  assert.equal(activeOf(remembered), 'ha-sentences');
+  assert.equal(remembered.shadowRoot.querySelector('#trigger-input'), null);
+  remembered.hass = admin;
+  await flush();
+  assert.equal(activeOf(remembered), 'editor', 'the remembered Editor tab returns with the role');
+
+  remembered.hass = member;
+  await flush();
+  remembered.shadowRoot.querySelector('.tab-btn[data-tab="list"]').click();
+  await flush();
+  remembered.hass = admin;
+  await flush();
+  assert.equal(activeOf(remembered), 'list', 'a tab the member chose is kept');
+
+  const only = await fullCard(document, { tabs: ['editor'] }, member);
+  assert.deepEqual(tabsOf(only), ['editor'], 'an Editor-only card keeps its tab with the read-only notice');
+  assert.match(text(only.shadowRoot.querySelector('.tab-content')), /administrator/i);
 });

@@ -1960,6 +1960,27 @@ function smDecorateSmall(host, summary, name) {
   }
 }
 
+// ===== Tab rows and help banner (5.4.1) =====
+// When the tabs do not fit on one line (a phone, a narrow Sections column or
+// the full-card window on a phone) they wrap into even rows instead of being
+// cut off at the edge: six tabs as 3 + 3, five as 3 + 2, four as 2 + 2. A
+// label that is wider than its cell wraps inside it. Below 280 px the tab
+// picker takes over; from 700 px the tabs stay on one line.
+// The collapsed help banner is one row: its summary keeps the 44 px touch
+// target with the text centred in it, without the extra padding below.
+const SM_TAB_ROWS_CSS = `
+/* 5.4.1 tab rows */
+@container ha-tools-card (280px <= width < 700px) {
+  :host .tabs:not([hidden]), :host([data-responsive-tabs-observed]) .tabs:not([hidden]) { display:grid !important; grid-template-columns:repeat(3,minmax(0,1fr)); align-items:stretch; overflow-x:visible !important; }
+  :host .tabs:has(> .tab-btn:nth-child(4):last-child), :host .tabs:has(> .tab-btn:nth-child(2):last-child) { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  :host .tabs:has(> .tab-btn:only-child) { grid-template-columns:minmax(0,1fr); }
+  :host .tabs > .tab-btn { min-width:0 !important; padding-inline:4px !important; justify-content:center; text-align:center; white-space:normal !important; overflow-wrap:anywhere !important; line-height:1.25; }
+}
+.tip-banner { padding-block:0 !important; }
+.tip-banner[open] { padding-bottom:14px !important; }
+.tip-banner > .tip-banner-title { box-sizing:border-box; min-height:44px; margin:0; padding-block:11px; line-height:22px; cursor:pointer; }
+/* end 5.4.1 tab rows */`;
+
 // HA_PANEL_TOOLBAR_START
 // HA Tools panel toolbar 1.0.0: self-contained, no dependencies; copy as is.
 // A sidebar panel registered with panel_custom (embed_iframe: false) receives
@@ -2113,6 +2134,7 @@ class HASentenceManager extends HTMLElement {
     const previousDefault = this.config.default_tab;
     this.config = safeConfig;
     const tabs = _configuredSentenceTabs(safeConfig);
+    this._roleHiddenTab = null;
     if (safeConfig.default_tab !== previousDefault || !tabs.includes(this.currentTab)) {
       this.currentTab = tabs.includes(safeConfig.default_tab) ? safeConfig.default_tab : tabs[0];
     }
@@ -3644,6 +3666,15 @@ class HASentenceManager extends HTMLElement {
     const own = String(this._panel?.title || '').trim();
     return own || 'Sentence Manager';
   }
+  // A household member's Editor tab holds only the read-only notice, so it is
+  // left out; a default or remembered Editor tab opens the first visible tab.
+  // When Editor is the only configured tab it stays, with the notice.
+  _visibleSentenceTabs() {
+    const tabs = _configuredSentenceTabs(this.config);
+    if (this._hass?.user?.is_admin === true || tabs.length < 2) return tabs;
+    return tabs.filter(tab => tab !== 'editor');
+  }
+
   // Card layout show_title: false (set by the full-card window, whose header
   // carries the title) and the panel toolbar each leave out the card's title.
   _smShowTitle() { return SM_LAYOUT_API.showTitle(this._raw) && this._panelToolbarShown !== true; }
@@ -3663,9 +3694,18 @@ class HASentenceManager extends HTMLElement {
     }
     this._syncSentenceReportState();
     if (!this._hass) return;
-    const tabs = _configuredSentenceTabs(this.config);
+    const tabs = this._visibleSentenceTabs();
+    // A tab hidden only for the role comes back when the role does, unless the
+    // user chose another tab in between.
+    const hidden = this._roleHiddenTab;
+    if (hidden && tabs.includes(hidden.tab)) {
+      if (this.currentTab === hidden.fallback) this.currentTab = hidden.tab;
+      this._roleHiddenTab = null;
+    }
     if (!tabs.includes(this.currentTab)) {
-      this.currentTab = tabs.includes(this.config.default_tab) ? this.config.default_tab : tabs[0];
+      const fallback = tabs.includes(this.config.default_tab) ? this.config.default_tab : tabs[0];
+      this._roleHiddenTab = _configuredSentenceTabs(this.config).includes(this.currentTab) ? { tab: this.currentTab, fallback } : null;
+      this.currentTab = fallback;
     }
     const navScroll = this.shadowRoot?.querySelector('.tabs')?.scrollLeft;
     const focusedHelp = this.shadowRoot?.activeElement?.id === 'tip-banner-summary';
@@ -4321,6 +4361,7 @@ class HASentenceManager extends HTMLElement {
       });
       btn.addEventListener('click', () => {
         if (!_configuredSentenceTabs(this.config).includes(btn.dataset.tab)) return;
+        this._roleHiddenTab = null;
         this.currentTab = btn.dataset.tab;
         history.replaceState(null, '', location.pathname + '#' + this._toolId + '/' + this.currentTab);
         // Update tab buttons active state without full re-render
@@ -5675,7 +5716,7 @@ canvas, .canvas-container canvas { width: 100%; height: 200px; border: 1px solid
           .slot-item { grid-template-columns: 1fr; }
         }
 
-${_RESPONSIVE_CONTROL_CSS}
+${_RESPONSIVE_CONTROL_CSS}${SM_TAB_ROWS_CSS}
 </style>
     `;
   }
@@ -5886,6 +5927,7 @@ ${_RESPONSIVE_CONTROL_CSS}
 
   setActiveTab(tabId) {
     if (!_configuredSentenceTabs(this.config).includes(tabId) || this.currentTab === tabId) return;
+    this._roleHiddenTab = null;
     this.currentTab = tabId;
     this.render();
     this._scheduleInitialSentenceDetection();

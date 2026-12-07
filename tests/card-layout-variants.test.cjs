@@ -112,12 +112,31 @@ test('button, tile, compact and full grids come from the layout module', t => {
 
 // Golden render of 5.3.1 (bffa895). CI checks out without history, so the
 // baseline is a fixture written by scripts/write-legacy-golden.cjs.
+// Named 5.4.1 exceptions, everything else stays byte for byte:
+//  1. the "5.4.1 tab rows" stylesheet block appended at the end of the card
+//     style: tabs wrap into even rows instead of being cut off at the edge on
+//     a phone, and the collapsed help banner is one 44 px row;
+//  2. a household member's Editor tab (the tab only held the read-only notice)
+//     is left out: its button and its option in the narrow-card tab picker.
 const LEGACY_GOLDEN = resolve(__dirname, 'fixtures/sm-5.3.1-full.json');
+const TAB_ROWS_541 = /\n\/\* 5\.4\.1 tab rows \*\/[\s\S]*?\/\* end 5\.4\.1 tab rows \*\//g;
+const MEMBER_EDITOR_TAB = ['<button class="tab-btn " aria-pressed="false" data-tab="editor" data-sentence-tab-bound="1">✏️ Editor</button>',
+  '<option value="editor">✏️ Editor</option>'];
 test('legacy full card renders byte for byte like 5.3.1 without variant', async () => {
   const golden = JSON.parse(readFileSync(LEGACY_GOLDEN, 'utf8'));
   const current = await renderAll(source);
   assert.deepEqual(Object.keys(current), Object.keys(golden.cases));
-  for (const [name, html] of Object.entries(current)) assert.equal(html, golden.style + golden.cases[name], name);
+  for (const [name, html] of Object.entries(current)) {
+    assert.equal((html.match(TAB_ROWS_541) || []).length, 1, `${name}: one 5.4.1 tab rows block`);
+    let expected = golden.style + golden.cases[name];
+    if (name.startsWith('member-')) {
+      for (const part of MEMBER_EDITOR_TAB) {
+        assert.equal(expected.split(part).length, 2, `${name}: the 5.3.1 member Editor tab`);
+        expected = expected.replace(part, '');
+      }
+    }
+    assert.equal(html.replace(TAB_ROWS_541, ''), expected, name);
+  }
   assert.match(golden.cases['admin-list'], /SyntheticLights/, 'the golden list shows the loaded sentences');
   assert.match(golden.cases['member-export'], /SyntheticBlinds/);
 });

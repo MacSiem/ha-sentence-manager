@@ -70,17 +70,19 @@ test('visible tabs use configured order, remove duplicates and fall back when th
 test('startup preferences and role changes retain existing editor and import authorization', async () => {
   const { dom, card, hass, root, requests } = await fixture({ tabs: ['editor', 'export'], default_tab: 'editor' }, false);
   try {
-    assertTabs(root, ['editor', 'export'], 'editor');
-    assert.match(root.querySelector('.tab-content').textContent, /administrator/);
+    // 5.4.1: a household member does not get the Editor tab, which only held
+    // the read-only notice; the default Editor tab opens the next visible tab.
+    assertTabs(root, ['export'], 'export');
     assert.equal(root.getElementById('save-btn'), null);
-    card.setActiveTab('export');
     assert.ok(root.getElementById('yaml-output'));
     assert.equal(root.getElementById('yaml-input'), null);
     card.setActiveTab('editor');
+    assertTabs(root, ['export'], 'export');
     card.hass = { ...hass, user: { ...hass.user, is_admin: true } };
+    assertTabs(root, ['editor', 'export'], 'editor');
     root.getElementById('trigger-input').value = 'private draft';
     card.hass = { ...hass, language: 'pl' };
-    assert.match(root.querySelector('.tab-content').textContent, /administrator/);
+    assertTabs(root, ['export'], 'export');
     assert.equal(root.getElementById('trigger-input'), null);
     assert.deepEqual(requests, ['ha_sentence_manager/list', 'ha_sentence_manager/list', 'ha_sentence_manager/list']);
   } finally { dom.window.close(); }

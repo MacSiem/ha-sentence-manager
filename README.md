@@ -77,7 +77,7 @@ The server serializes its own executor operations, including writes pending acro
 type: custom:ha-sentence-manager
 ```
 
-The visual card editor can select and order the tabs, choose the default tab, set the Assist language and hide the help panel. The corresponding YAML options are `tabs`, `default_tab`, `language` and `show_help`; an empty `language` uses the Home Assistant language. With the default configuration, the card shows all six tabs and opens **HA Sentences**. If the selected default is hidden, the first enabled tab opens. `show_support: false` hides the administrator support link.
+The visual card editor can select and order the tabs, choose the default tab, set the Assist language and hide the help panel. The corresponding YAML options are `tabs`, `default_tab`, `language` and `show_help`; an empty `language` uses the Home Assistant language. With the default configuration, the card shows all six tabs and opens **HA Sentences**; household members do not get the **Editor** tab, because editing needs an administrator. On a phone or in a narrow column the tabs wrap into even rows. If the selected default is hidden, the first enabled tab opens. `show_support: false` hides the administrator support link.
 
 The list searches phrases, intent names and responses. A failed read shows an error with Retry rather than an empty list. Household users can view and export saved sentences by default. Under **Settings → Devices & services → HA Sentence Manager → Configure**, an administrator can restrict access to selected household accounts or leave the selection empty for administrator-only access. The card updates after the access changes. Creating, editing, deleting, importing and reloading saved sentences require an administrator.
 

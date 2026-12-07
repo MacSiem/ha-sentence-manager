@@ -45,7 +45,9 @@ for (const role of [false, undefined]) test(`household or unresolved role ${role
  try {
   card._hass.user={is_admin:role};card.render();
   assert.equal(card.shadowRoot.querySelector('#save-btn'),null);
-  assert.match(card.shadowRoot.textContent,/administrator/i);
+  // 5.4.1: the Editor tab, which only held the read-only notice, is left out.
+  assert.equal(card.shadowRoot.querySelector('.tab-btn[data-tab="editor"]'),null);
+  assert.notEqual(card.currentTab,'editor');
   card.currentTab='list';card.render();
   assert.match(card.shadowRoot.textContent,/QA \{area\}/);
   assert.equal(card.shadowRoot.querySelector('[data-edit], [data-delete]'),null);
