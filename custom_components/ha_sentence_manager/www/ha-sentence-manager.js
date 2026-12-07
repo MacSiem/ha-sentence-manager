@@ -1849,9 +1849,6 @@ class HASentenceManager extends HTMLElement {
     this._disconnectPending = false;
     // Intent sections the user collapsed on the HA Sentences tab.
     this._collapsedIntents = new Set();
-    // --- Pagination ---
-    this._currentPage = {};
-    this._pageSize = 15;
     this.templateLibrary = {
       lights: [
         { trigger: 'Turn on {area} lights', intent: 'turn_on', slots: { area: 'string' } },
@@ -5621,51 +5618,6 @@ ${_RESPONSIVE_CONTROL_CSS}
     this._syncSentenceReportState();
   }
 
-  // --- Pagination helper ---
-  _renderPagination(tabName, totalItems) {
-    if (!this._currentPage[tabName]) this._currentPage[tabName] = 1;
-    const pageSize = this._pageSize;
-    const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
-    const page = Math.min(this._currentPage[tabName], totalPages);
-    this._currentPage[tabName] = page;
-    return `
-      <div class="pagination">
-        <button class="pagination-btn" data-page-tab="${tabName}" data-page="${page - 1}" ${page <= 1 ? 'disabled' : ''}>&#8249; Prev</button>
-        <span class="pagination-info">${page} / ${totalPages} (${totalItems})</span>
-        <button class="pagination-btn" data-page-tab="${tabName}" data-page="${page + 1}" ${page >= totalPages ? 'disabled' : ''}>Next &#8250;</button>
-        <select class="page-size-select" data-page-tab="${tabName}" data-action="page-size">
-          ${[10,15,25,50].map(s => `<option value="${s}" ${s === pageSize ? 'selected' : ''}>${s}/page</option>`).join('')}
-        </select>
-      </div>`;
-  }
-
-  _paginateItems(items, tabName) {
-    if (!this._currentPage[tabName]) this._currentPage[tabName] = 1;
-    const start = (this._currentPage[tabName] - 1) * this._pageSize;
-    return items.slice(start, start + this._pageSize);
-  }
-
-  _setupPaginationListeners() {
-    if (!this.shadowRoot) return;
-    this.shadowRoot.querySelectorAll('.pagination-btn:not([disabled])').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        const tab = e.target.dataset.pageTab;
-        const page = parseInt(e.target.dataset.page);
-        if (tab && page > 0) {
-          this._currentPage[tab] = page;
-          this._render();
-        }
-      });
-    });
-    this.shadowRoot.querySelectorAll('.page-size-select').forEach(sel => {
-      sel.addEventListener('change', (e) => {
-        this._pageSize = parseInt(e.target.value);
-        // Reset all pages to 1
-        Object.keys(this._currentPage).forEach(k => this._currentPage[k] = 1);
-        this._render();
-      });
-    });
-  }
   // --- Seeded random for stable data ---
   _seededRandom(seed) {
     let h = 0;
