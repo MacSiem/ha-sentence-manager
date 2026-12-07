@@ -1,6 +1,7 @@
 'use strict';
 // 5.4.1: card layout module 1.0.3 (the full-card window shows the title once,
-// traps focus, keeps the page inert, returns focus). Synthetic hass only.
+// traps focus, keeps the page inert, returns focus) and Home Assistant's
+// toolbar on the sidebar panel on narrow screens. Synthetic hass only.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
@@ -39,6 +40,78 @@ function hassFor({ admin = true, language = 'en', dockedSidebar = 'docked' } = {
     connection: { subscribeEvents: async () => () => {}, socket: { readyState: 1 } },
   };
 }
+
+const PANEL = { component_name: 'custom', title: 'Sentence Manager', url_path: 'ha-sentence-manager',
+  config: { _panel_custom: { name: 'ha-sentence-manager', embed_iframe: false } } };
+
+// Home Assistant's panel_custom sets hass, narrow, route and panel on the
+// element (never setConfig), and sets them before connecting it.
+function panel(document, { hass = hassFor(), narrow = true, title = PANEL.title, connectFirst = false } = {}) {
+  const el = document.createElement('ha-sentence-manager');
+  if (connectFirst) document.body.append(el);
+  el.hass = hass;
+  el.narrow = narrow;
+  el.route = { prefix: '/ha-sentence-manager', path: '' };
+  el.panel = { ...PANEL, title };
+  if (!connectFirst) document.body.append(el);
+  return el;
+}
+
+const toolbar = el => el.shadowRoot.querySelector('.hat-panel-toolbar');
+const cardStyled = el => [...el.shadowRoot.children].some(node => node.localName === 'style');
+
+test('narrow sidebar panel: Home Assistant toolbar with the menu button and the title once', async t => {
+  for (const connectFirst of [false, true]) {
+    const { document } = shell(t);
+    const el = panel(document, { connectFirst });
+    await flush();
+    const bar = toolbar(el);
+    assert.ok(bar, `toolbar (connectFirst=${connectFirst})`);
+    assert.equal(el.shadowRoot.firstElementChild, bar, 'toolbar first');
+    assert.ok(bar.querySelector('ha-menu-button'));
+    assert.equal(bar.querySelector('ha-menu-button').narrow, true);
+    assert.equal(text(bar.querySelector('.hat-panel-title')), 'Sentence Manager');
+    assert.equal(el.shadowRoot.querySelector('.card-header'), null, 'the card title is not repeated under the toolbar');
+    assert.ok(el.shadowRoot.querySelector('.tabs'), 'the card itself renders');
+    assert.ok(cardStyled(el), 'the card styles are applied with the toolbar in place');
+  }
+});
+
+test('wide panel has no toolbar and keeps the card title; the toolbar follows narrow and a hidden sidebar', async t => {
+  const { document } = shell(t);
+  const el = panel(document, { narrow: false });
+  await flush();
+  assert.equal(toolbar(el), null);
+  assert.equal(text(el.shadowRoot.querySelector('.card-title')), 'Sentence Manager');
+  el.narrow = true;
+  await flush();
+  assert.ok(toolbar(el));
+  assert.equal(el.shadowRoot.querySelector('.card-header'), null);
+  el.narrow = false;
+  await flush();
+  assert.equal(toolbar(el), null);
+  assert.equal(text(el.shadowRoot.querySelector('.card-title')), 'Sentence Manager');
+  el.hass = { ...el.hass, dockedSidebar: 'always_hidden' };
+  await flush();
+  assert.ok(toolbar(el), 'sidebar hidden in the profile');
+  assert.equal(el.shadowRoot.querySelectorAll('.hat-panel-toolbar').length, 1, 'one toolbar');
+  assert.equal(el.shadowRoot.querySelector('.card-header'), null);
+});
+
+test('the panel toolbar keeps a sidebar title of your own; a card never gets a toolbar', async t => {
+  const { document } = shell(t);
+  const own = panel(document, { title: 'Zdania głosowe' });
+  await flush();
+  assert.equal(text(toolbar(own).querySelector('.hat-panel-title')), 'Zdania głosowe');
+  const card = document.createElement('ha-sentence-manager');
+  card.setConfig({ type: 'custom:ha-sentence-manager', title: 'Voice' });
+  document.body.append(card);
+  card.hass = hassFor();
+  card.narrow = true;
+  await flush();
+  assert.equal(toolbar(card), null);
+  assert.equal(text(card.shadowRoot.querySelector('.card-title')), 'Voice');
+});
 
 test('tile tap opens the full card in a window with the title once; the card is not enlarged in place', async t => {
   const { window, document } = shell(t);

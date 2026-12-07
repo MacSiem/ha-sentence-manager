@@ -1960,6 +1960,52 @@ function smDecorateSmall(host, summary, name) {
   }
 }
 
+// HA_PANEL_TOOLBAR_START
+// HA Tools panel toolbar 1.0.0: self-contained, no dependencies; copy as is.
+// A sidebar panel registered with panel_custom (embed_iframe: false) receives
+// hass, narrow and panel from Home Assistant but no header of its own. On a
+// phone (narrow) or with the sidebar hidden, Home Assistant's own panels show
+// a toolbar with ha-menu-button and the title; this adds the same toolbar and
+// leaves the wide layout untouched. Usage in the panel element:
+//   this._toolbar = createPanelToolbar();
+//   set panel(v) / set narrow(v) / set hass(v): store the value, then sync;
+//   after every render that replaces the shadow root's content: sync again.
+//   sync: this._toolbar.sync(this.shadowRoot, { hass, narrow, panel, title })
+// Cards (no panel property) never get a toolbar.
+const createPanelToolbar = () => {
+  const CSS = '.hat-panel-toolbar{display:flex;align-items:center;box-sizing:border-box;' +
+    'height:calc(var(--header-height,56px) + var(--safe-area-inset-top,0px));padding:var(--safe-area-inset-top,0px) 12px 0;' +
+    'position:sticky;top:0;z-index:4;font-size:20px;font-weight:400;' +
+    'background:var(--app-header-background-color,var(--primary-color));color:var(--app-header-text-color,var(--text-primary-color,#fff));' +
+    'border-bottom:var(--app-header-border-bottom,none)}' +
+    '.hat-panel-toolbar .hat-panel-title{margin-inline-start:24px;flex:1;min-width:0;line-height:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}';
+  let bar = null, menu = null, heading = null;
+  return {
+    sync(root, { hass, narrow, panel, title } = {}) {
+      const wanted = !!root && !!panel && !!hass && (narrow === true || hass.dockedSidebar === 'always_hidden');
+      if (!wanted) { if (bar?.parentNode) bar.remove(); return false; }
+      if (!bar) {
+        const doc = root.ownerDocument || document;
+        bar = doc.createElement('div');
+        bar.className = 'hat-panel-toolbar';
+        const style = doc.createElement('style');
+        style.textContent = CSS;
+        menu = doc.createElement('ha-menu-button');
+        heading = doc.createElement('div');
+        heading.className = 'hat-panel-title';
+        bar.append(style, menu, heading);
+      }
+      menu.hass = hass;
+      menu.narrow = narrow === true;
+      const text = String(title || panel.title || '');
+      if (heading.textContent !== text) heading.textContent = text;
+      if (root.firstChild !== bar) root.prepend(bar);
+      return true;
+    },
+  };
+};
+// HA_PANEL_TOOLBAR_END
+
 class HASentenceManager extends HTMLElement {
   constructor() {
     super();
@@ -2136,6 +2182,8 @@ class HASentenceManager extends HTMLElement {
     else if (previousLanguage !== this._lang) this._renderPreservingDrafts();
     this._updateSentenceReportAvailability();
     this._refreshSentenceReportLocale();
+    // The panel toolbar also follows a sidebar hidden in the user profile.
+    this._syncPanelToolbar();
     // Only re-render on hass update if entities actually changed
     // Sentence Manager has no entity dependencies — skip re-render on hass updates
     // Re-rendering is handled explicitly by user actions (tab switch, save, etc.)
@@ -3574,11 +3622,41 @@ class HASentenceManager extends HTMLElement {
     try { return localStorage.getItem('ha-sentence-manager-support-dismissed') === '1'; } catch (_) { return false; }
   }
 
+  // Sidebar panel only (Home Assistant sets panel and narrow on the panel
+  // element; cards get neither): on a phone or with the sidebar hidden the
+  // panel gets Home Assistant's toolbar with the menu button and the title,
+  // and the card's own title is left out under it.
+  _syncPanelToolbar() {
+    if (!this._panel && !this._panelToolbar) return;
+    if (!this.shadowRoot) return;
+    if (!this._panelToolbar) this._panelToolbar = createPanelToolbar();
+    const shown = this._isSmall() ? this._panelToolbar.sync(this.shadowRoot, {})
+      : this._panelToolbar.sync(this.shadowRoot, { hass: this._hass, narrow: this._narrow, panel: this._panel, title: this._smPanelTitle() });
+    if (this._panelToolbarShown === shown) return;
+    this._panelToolbarShown = shown;
+    // Home Assistant sets hass, narrow and panel before it connects the element,
+    // so the heading is rebuilt whether or not the element is connected yet.
+    if (!this._isSmall() && this._hass && this._lastHtml) { this._lastHtml = null; this.render(); }
+  }
+  // Sentence Manager has the same name in every language: a sidebar title the
+  // user set is kept, otherwise the tool's name.
+  _smPanelTitle() {
+    const own = String(this._panel?.title || '').trim();
+    return own || 'Sentence Manager';
+  }
   // Card layout show_title: false (set by the full-card window, whose header
-  // carries the title) leaves out the card's title.
-  _smShowTitle() { return SM_LAYOUT_API.showTitle(this._raw); }
+  // carries the title) and the panel toolbar each leave out the card's title.
+  _smShowTitle() { return SM_LAYOUT_API.showTitle(this._raw) && this._panelToolbarShown !== true; }
+  set panel(panel) { this._panel = panel || null; this._syncPanelToolbar(); }
+  get panel() { return this._panel || null; }
+  set narrow(narrow) { this._narrow = narrow === true; this._syncPanelToolbar(); }
+  get narrow() { return this._narrow === true; }
 
   render() {
+    try { return this._renderFullCard(); } finally { this._syncPanelToolbar(); }
+  }
+
+  _renderFullCard() {
     if (this._isSmall()) {
       if (this._hass && this.isConnected) this._renderSmall();
       return;
@@ -3595,7 +3673,8 @@ class HASentenceManager extends HTMLElement {
     if (!this.shadowRoot) {
       this.attachShadow({ mode: 'open' });
     }
-    if (!this.shadowRoot.querySelector('style')) {
+    // The panel toolbar carries a style element of its own; only a top-level one is the card's.
+    if (!Array.from(this.shadowRoot.children).some(node => node.localName === 'style')) {
       this.shadowRoot.innerHTML = this.getStyles();
     }
 
