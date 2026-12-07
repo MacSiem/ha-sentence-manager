@@ -1,6 +1,6 @@
 # Changelog
 
-## 5.4.0 (Unreleased)
+## 5.4.0 (2026-12-07)
 
 - Add three small card sizes for dashboards: `variant: button`, `tile` and `compact`. They show the number of saved sentences and, separately, any validation errors, and fit next to bubble or Mushroom buttons. A tap opens the full Sentence Manager in a dialog. Without `variant` the card looks and behaves exactly as before.
 - Household members see the small sizes from the integration's sensors, without any administrator request. The colour is red only when Assist cannot load a saved sentence or file; without validation data it stays neutral.
