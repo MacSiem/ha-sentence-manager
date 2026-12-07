@@ -139,7 +139,7 @@ test('household member: entity summary, separate meanings, spoken breakdown, no 
   assert.equal(root.querySelector('[data-hat-open]').getAttribute('title'), spoken);
   assert.equal(text(root.querySelector('.sm-v-short')), '12');
   assert.equal(root.querySelector('.sm-v-short').getAttribute('aria-hidden'), 'true');
-  assert.equal(root.querySelector('.sm-v-short ha-icon').getAttribute('icon'), 'mdi:alert-circle');
+  assert.equal(root.querySelector('.sm-v-short ha-icon').getAttribute('icon'), 'mdi:text-box-remove-outline', 'the narrow value keeps the tool icon');
   assert.equal(root.querySelector('ha-icon').getAttribute('icon'), 'mdi:text-box-remove-outline');
   assert.equal(root.querySelectorAll('[data-hat-action]').length, 0, 'no administrator action for a household member');
   card.hass = { ...hass, states: { ...hass.states } };
@@ -153,18 +153,18 @@ test('household member: entity summary, separate meanings, spoken breakdown, no 
 test('state colours: red only for validation errors, neutral without validation data', async t => {
   const { mount } = shell(t);
   const cases = [
-    [{}, 'ok', '12 sentences', ['no validation errors', 'changed 11:55'], 'mdi:text-box-check-outline', '12', 'mdi:check-circle'],
-    [{ count: '1' }, 'ok', '1 sentence', ['no validation errors', 'changed 11:55'], 'mdi:text-box-check-outline', '1', 'mdi:check-circle'],
-    [{ errors: '1', problem: 'on' }, 'error', '12 sentences', ['1 validation error', 'changed 11:55'], 'mdi:text-box-remove-outline', '12', 'mdi:alert-circle'],
+    [{}, 'ok', '12 sentences', ['no validation errors', 'changed 11:55'], 'mdi:text-box-check-outline', '12', 'mdi:text-box-check-outline'],
+    [{ count: '1' }, 'ok', '1 sentence', ['no validation errors', 'changed 11:55'], 'mdi:text-box-check-outline', '1', 'mdi:text-box-check-outline'],
+    [{ errors: '1', problem: 'on' }, 'error', '12 sentences', ['1 validation error', 'changed 11:55'], 'mdi:text-box-remove-outline', '12', 'mdi:text-box-remove-outline'],
     // An unreadable file: the count is unavailable, the error is not.
-    [{ count: 'unavailable', errors: '1', problem: 'on' }, 'error', 'No data', ['1 validation error', 'changed 11:55'], 'mdi:text-box-remove-outline', '—', 'mdi:alert-circle'],
+    [{ count: 'unavailable', errors: '1', problem: 'on' }, 'error', 'No data', ['1 validation error', 'changed 11:55'], 'mdi:text-box-remove-outline', '—', 'mdi:text-box-remove-outline'],
     // The error counter disabled by the user: the problem sensor still says it.
-    [{ errors: undefined, problem: 'on', omit: ['errors'] }, 'error', '12 sentences', ['validation problem', 'changed 11:55'], 'mdi:text-box-remove-outline', '12', 'mdi:alert-circle'],
+    [{ errors: undefined, problem: 'on', omit: ['errors'] }, 'error', '12 sentences', ['validation problem', 'changed 11:55'], 'mdi:text-box-remove-outline', '12', 'mdi:text-box-remove-outline'],
     // A 5.3 integration has no validation entities: nothing is claimed.
-    [{ omit: ['errors', 'problem'] }, 'idle', '12 sentences', ['changed 11:55'], 'mdi:text-box-outline', '12', null],
+    [{ omit: ['errors', 'problem'] }, 'idle', '12 sentences', ['changed 11:55'], 'mdi:text-box-outline', '12', 'mdi:text-box-outline'],
     // Household read access switched off: every counter is unavailable.
-    [{ count: 'unavailable', errors: 'unavailable', problem: 'unavailable', changed: 'unknown' }, 'idle', 'No data', [], 'mdi:text-box-outline', '—', null],
-    [{ changed: '2026-12-04T07:00:00.000Z' }, 'ok', '12 sentences', ['no validation errors', /^changed (4 Dec|Dec 4),? 08:00$/], 'mdi:text-box-check-outline', '12', 'mdi:check-circle'],
+    [{ count: 'unavailable', errors: 'unavailable', problem: 'unavailable', changed: 'unknown' }, 'idle', 'No data', [], 'mdi:text-box-outline', '—', 'mdi:text-box-outline'],
+    [{ changed: '2026-12-04T07:00:00.000Z' }, 'ok', '12 sentences', ['no validation errors', /^changed (4 Dec|Dec 4),? 08:00$/], 'mdi:text-box-check-outline', '12', 'mdi:text-box-check-outline'],
   ];
   for (const [values, state, value, secondary, icon, short, shortIcon] of cases) {
     const { entities, states } = contract(values);
@@ -188,6 +188,7 @@ test('state colours: red only for validation errors, neutral without validation 
   await flush();
   assert.equal(small(missing).dataset.state, 'idle');
   assert.equal(text(small(missing).querySelector('.hat-l-value')), 'Not set up');
+  assert.equal(small(missing).querySelector('.sm-v-short ha-icon').getAttribute('icon'), 'mdi:text-box-outline', 'not set up: the tool icon next to the dash');
   assert.equal(label(small(missing)), 'Sentences: the Sentence Manager integration is not set up');
 });
 
@@ -222,6 +223,11 @@ test('compact shows the parts on their own line; narrow sizes show the number wi
   const css = card.shadowRoot.querySelector('style').textContent;
   assert.match(css, /@container \(max-width:140px\)\{\.hat-l-line \.hat-l-value\{display:none\}\.sm-v-short\{display:inline-flex\}\}/);
   assert.match(css, /@container \(max-width:90px\)\{\.sm-v-short ha-icon\{display:inline-flex\}\}/);
+  // Narrow value like Automation Analyzer: icon and number in the state colour;
+  // neutral keeps the number in the text colour and the icon in the neutral colour.
+  assert.match(css, /\.sm-v-short\{display:none;align-items:center;gap:2px;font-weight:600;color:var\(--hat-l-state\)/);
+  assert.match(css, /\.hat-l\[data-state=idle\] \.sm-v-short\{color:var\(--primary-text-color\)\}/);
+  assert.match(css, /\.sm-v-short ha-icon\{display:none;color:var\(--hat-l-state\)\}/);
   assert.match(css, /\.sm-v-short\{display:none;[^}]*\}/);
   assert.doesNotMatch(css.match(/\.sm-v-short\{[^}]*\}/)[0], /ellipsis/, 'the narrow value never ends in an ellipsis');
   assert.match(css, /\.hat-l-line \.sm-parts\{flex:1 1 0;block-size:16px\}/, 'a part that does not fit wraps out of the one-line box');

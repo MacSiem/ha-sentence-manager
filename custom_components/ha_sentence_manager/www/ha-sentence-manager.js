@@ -1647,7 +1647,8 @@ const SM_SMALL_CSS = `:host{display:block;block-size:100%;font-family:var(--ha-f
 .sm-part{flex:0 1 auto;min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hat-l-line .sm-part::before,.sm-part+.sm-part::before{content:"·";padding-inline:.35em}
 .sm-part[data-kind=error]{color:var(--error-color);font-weight:600}
-.sm-v-short{display:none;align-items:center;gap:2px;font-weight:600;color:var(--primary-text-color);--mdc-icon-size:16px}
+.sm-v-short{display:none;align-items:center;gap:2px;font-weight:600;color:var(--hat-l-state);--mdc-icon-size:16px}
+.hat-l[data-state=idle] .sm-v-short{color:var(--primary-text-color)}
 .sm-v-short ha-icon{display:none;color:var(--hat-l-state)}
 @container (max-width:140px){.hat-l-line .hat-l-value{display:none}.sm-v-short{display:inline-flex}}
 @container (max-width:90px){.sm-v-short ha-icon{display:inline-flex}}`;
@@ -1732,15 +1733,15 @@ const SM_WORDS = {
 // of managed sentences; validation errors are a separate part and the only
 // reason for red. Without validation data the state stays neutral. `detail`
 // is the full breakdown (aria-label and tooltip); `short` is the narrow
-// (<=140 px) value: the number with the state icon.
+// (<=140 px) value: the tool icon in the state colour and the number.
 function smSummary(hass, options = {}) {
   const w = SM_WORDS[smLanguage(hass)];
   const name = w.name;
   const actions = Array.isArray(options.actions) ? options.actions : [];
-  if (!hass?.states) return { icon: 'mdi:text-box-outline', name, value: w.loading, secondary: '', parts: [], state: 'idle', actions: [], detail: w.loading, short: { text: '…', icon: '' } };
+  if (!hass?.states) return { icon: 'mdi:text-box-outline', name, value: w.loading, secondary: '', parts: [], state: 'idle', actions: [], detail: w.loading, short: { text: '…', icon: 'mdi:text-box-outline' } };
   const data = smSummaryData(hass);
   if (data.source === 'none') {
-    return { icon: 'mdi:text-box-outline', name, value: w.notSetUp, secondary: '', parts: [], state: 'idle', actions, detail: w.notSetUpSpoken, short: { text: '—', icon: '' } };
+    return { icon: 'mdi:text-box-outline', name, value: w.notSetUp, secondary: '', parts: [], state: 'idle', actions, detail: w.notSetUpSpoken, short: { text: '—', icon: 'mdi:text-box-outline' } };
   }
   const count = data.count;
   const errors = data.errors !== null ? data.errors : null;
@@ -1757,7 +1758,7 @@ function smSummary(hass, options = {}) {
   if (clock) spoken.push(`${w.changed} ${clock}`);
   const state = failing ? 'error' : count !== null && checked ? 'ok' : 'idle';
   const icon = state === 'error' ? 'mdi:text-box-remove-outline' : state === 'ok' ? 'mdi:text-box-check-outline' : 'mdi:text-box-outline';
-  const short = { text: count !== null ? String(count) : '—', icon: state === 'error' ? 'mdi:alert-circle' : state === 'ok' ? 'mdi:check-circle' : '' };
+  const short = { text: count !== null ? String(count) : '—', icon };
   return { icon, name, value, secondary: parts.map(part => part.text).join(' · '), parts, state, actions, detail: spoken.join(', '), short };
 }
 // Decorates the module's summary markup: the full breakdown as aria-label and
