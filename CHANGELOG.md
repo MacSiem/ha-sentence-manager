@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.4.1 (2026-12-07)
+
+- The window opened from the `button`, `tile` and `compact` sizes shows the title once, in its own header. Keyboard focus stays inside the window, the dashboard behind it cannot be used while it is open, and focus returns to the card when it closes. Button and tile sizes follow the proportions of Bubble Card buttons.
+- On a phone, or with the sidebar hidden, the **Sentence Manager** sidebar panel shows the Home Assistant toolbar with the menu button and the title, so the sidebar can be opened from the panel. The card's own title is not repeated under it.
+- The shared card layout module is updated to 1.0.3. Without `variant` the card looks and behaves exactly as before.
+
 ## 5.4.0 (2026-12-07)
 
 - Add three small card sizes for dashboards: `variant: button`, `tile` and `compact`. They show the number of saved sentences and, separately, any validation errors, and fit next to bubble or Mushroom buttons. A tap opens the full Sentence Manager in a dialog. Without `variant` the card looks and behaves exactly as before.

@@ -460,5 +460,5 @@ test('the version is the same in the banner, manifest, const and package metadat
   const constants = readFileSync(resolve(ROOT, 'custom_components/ha_sentence_manager/const.py'), 'utf8');
   assert.match(source.split('\n')[0], new RegExp(`ha-sentence-manager v${manifest.version.replace(/\./g, '\\.')} `));
   assert.match(constants, new RegExp(`^VERSION = "${manifest.version.replace(/\./g, '\\.')}"$`, 'm'));
-  assert.equal(manifest.version, '5.4.0');
+  assert.equal(manifest.version, '5.4.1');
 });

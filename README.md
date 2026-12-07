@@ -6,7 +6,7 @@ Manage Home Assistant Assist custom sentences (intents, slots, responses) from a
 
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2025.2+-blue.svg?logo=homeassistant)](https://www.home-assistant.io/) [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE) [![Version](https://img.shields.io/github/v/release/MacSiem/ha-sentence-manager)](https://github.com/MacSiem/ha-sentence-manager/releases)
 
-Current version: **5.4.0**. Requires Home Assistant 2025.2 or later. Version 5.4.0 adds small card sizes for dashboards (see [Card sizes](#card-sizes)) and sentence validation sensors.
+Current version: **5.4.1**. Requires Home Assistant 2025.2 or later. Version 5.4.0 added small card sizes for dashboards (see [Card sizes](#card-sizes)) and sentence validation sensors; 5.4.1 refines the full-card window and the sidebar panel on phones.
 
 ## How it works
 
@@ -55,7 +55,7 @@ The configuration editor follows Home Assistant’s UI language. Its Language fi
 1. Open HACS → Integrations and search for **HA Sentence Manager** in the default catalog.
 2. Install **HA Sentence Manager** and **restart Home Assistant**.
 3. **Settings → Devices & services → Add Integration → HA Sentence Manager.**
-4. Administrators can open **Sentence Manager** in the sidebar. The Lovelace card is registered automatically — add `type: custom:ha-sentence-manager` to a dashboard if preferred.
+4. Administrators can open **Sentence Manager** in the sidebar. On a phone, or with the sidebar hidden, the panel shows the Home Assistant toolbar with the menu button and the title. The Lovelace card is registered automatically — add `type: custom:ha-sentence-manager` to a dashboard if preferred.
 
 If it is absent from your HACS catalog, refresh HACS or add `https://github.com/MacSiem/ha-sentence-manager` under **Custom repositories** with category **Integration**.
 
@@ -85,7 +85,7 @@ The **Managed sentence entries** sensor counts saved entries. An entry can conta
 
 ## Card sizes
 
-Without `variant` the card is the full Sentence Manager described below, exactly as before. For a dashboard row of small buttons choose a smaller size; a tap opens the full Sentence Manager in a dialog.
+Without `variant` the card is the full Sentence Manager described below, exactly as before. For a dashboard row of small buttons choose a smaller size; a tap opens the full Sentence Manager in a window and never enlarges the card in place. The window shows the title once in its own header, keeps keyboard focus inside until it is closed with the close button, Esc or the browser back button, and then returns focus to the card.
 
 | `variant` | Sections grid | Shows |
 |---|---|---|
@@ -135,7 +135,7 @@ Layout options (all optional, also in the visual editor):
 | `hold_action` / `double_tap_action` | `none`, `full`, `more-info`, `navigate` | `none` |
 | `quick_actions` | `[reload]` or `[]` | `[reload]` |
 
-`show_header: false` hides the title row of the full card. Small sizes use Home Assistant theme variables; `--ha-tools-card-background`, `--ha-tools-card-radius`, `--ha-tools-accent` and `--ha-tools-pill-height` override them per card or theme. An invalid layout option shows Home Assistant's configuration error for the card; the options that existed before 5.4.0 keep falling back to their defaults.
+`show_header: false` hides the title row of the full card. Small sizes use Home Assistant theme variables; `--ha-tools-card-background`, `--ha-tools-card-radius`, `--ha-tools-card-box-shadow`, `--ha-tools-accent`, `--ha-tools-icon-background`, `--ha-tools-icon-color` and `--ha-tools-pill-height` override them per card or theme. An invalid layout option shows Home Assistant's configuration error for the card; the options that existed before 5.4.0 keep falling back to their defaults.
 
 ## Card tabs
 
