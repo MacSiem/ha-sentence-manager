@@ -4,7 +4,7 @@
 
 - The window opened from the `button`, `tile` and `compact` sizes shows the title once, in its own header. Keyboard focus stays inside the window, the dashboard behind it cannot be used while it is open, and focus returns to the card when it closes. Button and tile sizes follow the proportions of Bubble Card buttons.
 - On a phone, or with the sidebar hidden, the **Sentence Manager** sidebar panel shows the Home Assistant toolbar with the menu button and the title, so the sidebar can be opened from the panel. The card's own title is not repeated under it.
-- On a phone or in a narrow dashboard column the tabs wrap into even rows (six as 3 + 3) instead of the last tab being cut off at the edge; from about 700 px wide they stay on one line. The collapsed **How do voice commands work?** help is a single row without the empty space below it.
+- On a phone or in a narrow dashboard column the tabs wrap into even rows (six as 3 + 3) instead of the last tab being cut off at the edge; from about 700 px wide they stay on one line. The collapsed **How do voice commands work?** help is a single row without the empty space below it. The content of every tab now starts right below the tabs and uses the card's padding, without the empty space above it and the extra indent at the sides on a phone.
 - Household members no longer see the **Editor** tab, which only said that editing needs an administrator. A card that opens on the Editor tab opens the next tab for them, and the Editor tab comes back when the user becomes an administrator.
 - The shared card layout module is updated to 1.0.3. Without `variant` the card looks and behaves exactly as before.
 

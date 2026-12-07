@@ -1968,6 +1968,11 @@ function smDecorateSmall(host, summary, name) {
 // picker takes over; from 700 px the tabs stay on one line.
 // The collapsed help banner is one row: its summary keeps the 44 px touch
 // target with the text centred in it, without the extra padding below.
+// Tab content starts 16 px below the tabs and at the card's own padding on
+// every tab: the tab panel wrapper and the unboxed HA sentences and Test
+// sections no longer add their own padding on top of the card's (they did
+// as 20 + 16 or 20 + 20 px, about 70 px above the first heading and 36 to
+// 40 px extra at the sides). Boxed sections keep the padding inside the box.
 const SM_TAB_ROWS_CSS = `
 /* 5.4.1 tab rows */
 @container ha-tools-card (280px <= width < 700px) {
@@ -1979,6 +1984,10 @@ const SM_TAB_ROWS_CSS = `
 .tip-banner { padding-block:0 !important; }
 .tip-banner[open] { padding-bottom:14px !important; }
 .tip-banner > .tip-banner-title { box-sizing:border-box; min-height:44px; margin:0; padding-block:11px; line-height:22px; cursor:pointer; }
+:host .tabs:not([hidden]) { margin-bottom:16px !important; }
+:host .tab-panel { padding:0 !important; }
+:host .tab-panel > .ha-sentences-section, :host .tab-panel > .test-section { padding:0 !important; }
+:host .tab-panel > :is(.ha-sentences-section, .test-section) > h2:first-child { margin-top:0 !important; }
 /* end 5.4.1 tab rows */`;
 
 // HA_PANEL_TOOLBAR_START

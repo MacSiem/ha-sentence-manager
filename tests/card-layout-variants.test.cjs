@@ -115,7 +115,10 @@ test('button, tile, compact and full grids come from the layout module', t => {
 // Named 5.4.1 exceptions, everything else stays byte for byte:
 //  1. the "5.4.1 tab rows" stylesheet block appended at the end of the card
 //     style: tabs wrap into even rows instead of being cut off at the edge on
-//     a phone, and the collapsed help banner is one 44 px row;
+//     a phone, the collapsed help banner is one 44 px row, and the tab
+//     content starts 16 px below the tabs at the card's own padding (the tab
+//     panel and unboxed sections no longer pad it twice, ~70 px above and
+//     36-40 px at the sides);
 //  2. a household member's Editor tab (the tab only held the read-only notice)
 //     is left out: its button and its option in the narrow-card tab picker.
 const LEGACY_GOLDEN = resolve(__dirname, 'fixtures/sm-5.3.1-full.json');

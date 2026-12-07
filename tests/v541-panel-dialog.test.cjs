@@ -223,6 +223,11 @@ test('narrow cards wrap the tabs into even rows without scrolling; the collapsed
   assert.match(block, /\.tip-banner\[open\] \{ padding-bottom:14px !important; \}/);
   assert.match(block, /\.tip-banner > \.tip-banner-title \{ box-sizing:border-box; min-height:44px; margin:0; padding-block:11px; line-height:22px;/);
   assert.equal(card.shadowRoot.getElementById('tip-banner').open, false);
+  // Tab content 16 px below the tabs, at the card's padding, on every tab.
+  assert.match(block, /:host \.tabs:not\(\[hidden\]\) \{ margin-bottom:16px !important; \}/);
+  assert.match(block, /:host \.tab-panel \{ padding:0 !important; \}/);
+  assert.match(block, /:host \.tab-panel > \.ha-sentences-section, :host \.tab-panel > \.test-section \{ padding:0 !important; \}/);
+  assert.match(block, /> h2:first-child \{ margin-top:0 !important; \}/);
 });
 
 test('household member: no Editor tab; a default or remembered Editor tab opens the next tab and comes back with the role', async t => {
