@@ -378,7 +378,7 @@ const _escBase = (s) => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':
 const _esc = (s) => _escBase(_asText(s));
 
 // Card sizes, summary surface, full-card dialog, editor schema and guarded registration.
-// Provenance: ha-tools-shared shared/ha-tools-card-layout.js 1.0.3 SHA256 23dc9e1be8262e1f655f74cdb2d1e1de19738d269f8810832cf1f5a31af2a9a5
+// Provenance: ha-tools-shared shared/ha-tools-card-layout.js 1.0.3 SHA256 45e4c96468c05c4225e7baae58ec27b3c5b5a34ce98ee563c569f4849acfed14
 // HA_CARD_LAYOUT_START
 // HA Tools card layout DB1 1.0.3 (ha-tools-shared shared/ha-tools-card-layout.js):
 // variants, sections grid, appearance, tap/hold/double actions, small-card
@@ -970,7 +970,7 @@ background:var(--hat-l-bg);border:var(--hat-l-border);border-radius:var(--hat-l-
     const line = showState && (s.value || s.secondary) ? `<span class="hat-l-line">${s.value ? `<span class="hat-l-value">${esc(s.value)}</span>` : ''}${s.secondary && variant !== 'compact' ? `<span class="hat-l-secondary">${esc(s.secondary)}</span>` : ''}</span>` : '';
     const main = `<div class="hat-l-main" role="button" tabindex="0" data-hat-open data-hat-name="${esc(dialogName)}" aria-label="${esc(spoken || name || icon)}">`
       + (showIcon ? `<span class="hat-l-icon" aria-hidden="true"><ha-icon icon="${esc(icon)}"></ha-icon></span>` : '')
-      + `<span class="hat-l-text">${showName && name ? `<span class="hat-l-name">${esc(name)}</span>` : ''}${line}</span></div>`;
+      + `<span class="hat-l-text">${showName && name ? `<span class="hat-l-name" title="${esc(name)}">${esc(name)}</span>` : ''}${line}</span></div>`;
     const summaryRow = variant === 'compact' && showState && s.secondary ? `<div class="hat-l-summary">${esc(s.secondary)}</div>` : '';
     const buttons = actions.length ? `<div class="hat-l-actions">${actions.map(a => `<button type="button" data-hat-action="${esc(a.id)}" aria-label="${esc(a.label)}"${variant === 'button' ? ` title="${esc(a.label)}"` : ''}${a.disabled ? ' disabled' : ''}>${a.icon ? `<ha-icon icon="${esc(a.icon)}" aria-hidden="true"></ha-icon>` : ''}<span class="hat-l-action-label">${esc(a.label)}</span></button>`).join('')}</div>` : '';
     return `<div class="hat-l" data-variant="${variant}" data-appearance="${esc(APPEARANCES.includes(n.appearance) ? n.appearance : 'card')}" data-state="${s.state}"${style ? ` style="${esc(style)}"` : ''}>${main}${summaryRow}${buttons}</div>`;
@@ -1876,6 +1876,10 @@ function smClock(hass, stamp, now = Date.now()) {
   const format = hass?.locale?.time_format;
   if (format === '12') options.hourCycle = 'h12';
   else if (format === '24') options.hourCycle = 'h23';
+  // A 12-hour clock shows the hour like Home Assistant ("9:00 PM"); a 24-hour clock keeps two digits ("09:00").
+  let cycle = options.hourCycle;
+  if (!cycle) try { cycle = new Intl.DateTimeFormat(hass?.locale?.language || hass?.language || 'en', { hour: 'numeric' }).resolvedOptions().hourCycle; } catch (_) { cycle = 'h23'; }
+  if (cycle === 'h11' || cycle === 'h12') options.hour = 'numeric';
   if (Math.abs(now - date.getTime()) > 20 * 3600000) { options.day = 'numeric'; options.month = 'short'; }
   const zone = hass?.locale?.time_zone === 'local' ? null : hass?.config?.time_zone;
   const language = hass?.locale?.language || hass?.language || 'en';
@@ -1997,6 +2001,7 @@ const SM_ACTIONS_CSS = `
 /* 5.4.2 actions */
 .sm-admin-reason { margin:0 0 12px; font-size:13px; line-height:1.5; color:var(--secondary-text-color,#64748b); }
 :host .btn[data-sm-admin-only]:disabled, :host .btn[aria-busy="true"] { opacity:.5; cursor:not-allowed; }
+:host .btn-secondary:disabled, :host .btn-small:disabled, :host .btn-danger:disabled { opacity:.5; cursor:not-allowed; }
 .sm-undo { position:fixed; z-index:1001; inset-inline:12px; bottom:16px; max-width:480px; margin-inline:auto; box-sizing:border-box; display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding:10px 14px; border-radius:8px; background:var(--primary-text-color,#1f2937); color:var(--primary-background-color,#fff); font-size:14px; box-shadow:0 4px 16px rgba(0,0,0,.25); }
 .sm-undo > span { flex:1 1 180px; min-width:0; }
 .sm-undo > button { min-height:40px; padding:6px 14px; border:0; border-radius:6px; background:var(--primary-color,#03a9f4); color:var(--text-primary-color,#fff); font:inherit; font-weight:600; cursor:pointer; }
@@ -2696,7 +2701,7 @@ class HASentenceManager extends HTMLElement {
     const grouped = { language: null, languages: [], intents: Object.create(null), lists: Object.create(null) };
     const languages = new Set();
     for (const item of items) {
-      const intent = item.intent || 'Unknown';
+      const intent = item.intent || (this._lang === 'pl' ? 'Brak danych' : 'No data');
       (grouped.intents[intent] ||= []).push(...(item.sentences || []));
       if (typeof item.language === 'string' && item.language) languages.add(item.language);
     }
@@ -2738,7 +2743,7 @@ class HASentenceManager extends HTMLElement {
       if (this._disconnectPending || epoch !== this._dataEpoch || listGeneration !== this._sentenceListGeneration || !this._hass) return;
       if (e?.code === 'unauthorized') this._sentenceAccessPending = false;
       this._updateSentenceReadAccess(e);
-      this._apiError = this._sentenceReadDenied ? this._sentenceReadDeniedMessage() : e.message || String(e);
+      this._apiError = this._sentenceReadDenied ? this._sentenceReadDeniedMessage() : e?.code === 'unknown_command' ? this._integrationMissingHint() : e.message || String(e);
       if (background && this._apiError === previousError && !wasAccessPending) return;
       preserveDrafts ? this._renderPreservingDrafts() : this.render();
       return;
@@ -2765,8 +2770,8 @@ class HASentenceManager extends HTMLElement {
   }
   _integrationMissingHint() {
     return this._lang === 'pl'
-      ? 'Brak integracji ha_sentence_manager — zainstaluj ją z HACS i dodaj w Ustawienia → Urządzenia oraz usługi.'
-      : 'The ha_sentence_manager integration is missing. Install it from HACS and add it under Settings → Devices & services.';
+      ? 'Integracja HA Sentence Manager nie jest skonfigurowana. Zainstaluj ją z HACS, jeśli jej nie ma, a potem dodaj w Ustawienia → Urządzenia oraz usługi → Dodaj integrację → HA Sentence Manager.'
+      : 'The HA Sentence Manager integration is not set up. Install it from HACS if it is missing, then add it under Settings → Devices & services → Add integration → HA Sentence Manager.';
   }
 
   // v5: HA core does not expose a WS command to enumerate registered
@@ -2808,7 +2813,7 @@ class HASentenceManager extends HTMLElement {
     } catch (e) {
       if (this._disconnectPending || epoch !== this._dataEpoch || groupGeneration !== this._sentenceGroupGeneration || !this._hass) return;
       this._updateSentenceReadAccess(e);
-      this._haSentencesError = this._sentenceReadDenied ? this._sentenceReadDeniedMessage() : e?.message || String(e);
+      this._haSentencesError = this._sentenceReadDenied ? this._sentenceReadDeniedMessage() : e?.code === 'unknown_command' ? this._integrationMissingHint() : e?.message || String(e);
       this._apiError = this._haSentencesError;
       this._haSentences = null;
     }
@@ -4312,8 +4317,8 @@ class HASentenceManager extends HTMLElement {
           builtin: pl ? 'Wbudowane zdanie HA' : 'Built-in HA sentence',
           custom: pl ? 'Własne zdanie (custom sentence)' : 'Custom sentence',
           trigger: pl ? 'Wyzwalacz zdaniowy automatyzacji' : 'Automation sentence trigger',
-          unknown: pl ? 'Nieznane' : 'Unknown',
-        }[haResult.source] || (pl ? 'Nieznane' : 'Unknown');
+          unknown: pl ? 'Brak danych' : 'No data',
+        }[haResult.source] || (pl ? 'Brak danych' : 'No data');
         const summary = haResult.source === 'trigger'
           ? (pl ? 'Pasuje do wyzwalacza zdaniowego automatyzacji. Automatyzacja nie została uruchomiona, więc jej odpowiedź nie jest znana.' : 'Matches an automation sentence trigger. The automation was not run, so its response is not shown.')
           : haResult.outcome === 'closest'

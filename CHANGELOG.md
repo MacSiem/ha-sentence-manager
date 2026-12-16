@@ -9,6 +9,14 @@
 - Household members see Edit and Delete on the Sentences list and Import in Import/Export greyed, with the reason above them, instead of the controls being left out. The Editor tab stays hidden for them, as in 5.4.1.
 - The Test tab still only checks the match and executes nothing.
 
+**Fixed**
+
+- The Test result and the list of Home Assistant sentences say **No data** (Polish: **Brak danych**) where they showed a raw "Unknown" / "Nieznane".
+- Times on a 12-hour clock show the hour like Home Assistant ("9:00 PM", not "09:00 PM"); 24-hour times stay "09:00".
+- When the integration is not loaded, the card says that HA Sentence Manager is not set up and where to add it (**Settings → Devices & services → Add integration → HA Sentence Manager**) instead of "Could not load sentences: Unknown command."
+- Greyed secondary, small and **Delete** buttons (for example **Retry failed** during an import) look unavailable.
+- A name that is cut off on a Button or Tile shows in full when you point at it. (The same change goes to the shared card layout module, ha-tools-shared 1.0.4.)
+
 ## 5.4.1 (2026-12-07)
 
 - The window opened from the `button`, `tile` and `compact` sizes shows the title once, in its own header. Keyboard focus stays inside the window, the dashboard behind it cannot be used while it is open, and focus returns to the card when it closes. Button and tile sizes follow the proportions of Bubble Card buttons.
