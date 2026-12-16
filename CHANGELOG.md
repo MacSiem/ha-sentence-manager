@@ -1,5 +1,14 @@
 # Changelog
 
+## 5.4.2 (Unreleased)
+
+- Add two repairs that appear only when you have to act. **Assist cannot load some saved sentences** counts the problems by kind (unreadable files, wrong layout, empty sentences, template mistakes) and says how to fix them. **Sentence Manager cannot read the custom_sentences folder** appears when the folder is a symlink or cannot be read. Both are in English and Polish, carry counts only and disappear by themselves after the next successful check. The validation repair is shown to administrators also while household reading is restricted.
+- Service errors that the user can act on now say what to do next (a missing entry ID, an empty sentence, an invalid entry).
+- One tap sends one request: Save, Delete, Import and Undo ignore a second tap while the first request runs, and Save shows that it is busy.
+- After a deletion the card offers **Undo** for 30 seconds. It saves the entry again with the same language, intent, sentences, slots and response; the entry gets a new ID. The offer ends on an account or role change.
+- Household members see Edit and Delete on the Sentences list and Import in Import/Export greyed, with the reason above them, instead of the controls being left out. The Editor tab stays hidden for them, as in 5.4.1.
+- The Test tab still only checks the match and executes nothing.
+
 ## 5.4.1 (2026-12-07)
 
 - The window opened from the `button`, `tile` and `compact` sizes shows the title once, in its own header. Keyboard focus stays inside the window, the dashboard behind it cannot be used while it is open, and focus returns to the card when it closes. Button and tile sizes follow the proportions of Bubble Card buttons.
