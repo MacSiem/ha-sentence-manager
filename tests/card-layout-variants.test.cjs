@@ -26,6 +26,10 @@ function shell(t) {
   const dom = new JSDOM('', { runScripts: 'dangerously', pretendToBeVisual: true, url: 'http://localhost/', virtualConsole });
   const { window } = dom;
   window.scrollTo = () => {};
+  // The summary adds a date when the last change is more than 20 hours old;
+  // pin the clock to the fixture's day so the expected texts do not depend on
+  // the day the tests run.
+  window.Date.now = () => Date.parse('2026-12-07T12:00:00.000Z');
   window.addEventListener('error', event => errors.push(String(event.message)));
   installDialogHarness(window);
   window.eval(source);
