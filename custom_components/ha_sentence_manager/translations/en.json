@@ -144,19 +144,29 @@
   },
   "exceptions": {
     "sentence_not_found": {
-      "message": "No saved sentence entry with ID {sentence_id} was found."
+      "message": "No saved sentence entry with ID {sentence_id} was found. It may have been deleted or its file changed. Use List sentences to get the current IDs and try again."
     },
     "invalid_sentence": {
-      "message": "The sentence entry is not valid: {error}"
+      "message": "The sentence entry is not valid: {error}. Correct the fields and try again."
     },
     "sentence_conflict": {
       "message": "The sentence file changed since it was read. List the sentences again and retry."
     },
     "blank_sentence": {
-      "message": "Sentences must not be empty or contain only spaces."
+      "message": "Sentences must not be empty or contain only spaces. Remove the empty line or type a sentence."
     },
     "invalid_sentence_template": {
       "message": "“{sentence}” is not a valid Assist sentence template. Check that every opening bracket has a matching closing bracket."
+    }
+  },
+  "issues": {
+    "validation_problem": {
+      "title": "Assist cannot load some saved sentences",
+      "description": "Sentence Manager found {errors} problem(s) in its sentence files for {languages} language(s): {unreadable_file} file(s) that cannot be read, {invalid_structure} entry or entries with a wrong layout, {blank_sentence} empty sentence(s) and {invalid_sentence_template} sentence(s) with a bracket that is not closed or another template mistake. While a problem remains, Assist may not understand any custom sentence in that language.\n\nWhat to do: fix or delete the affected entries in Sentence Manager. If a file named `ha_sentence_manager_*.yaml` in the `custom_sentences` folder was edited by hand, correct it there or restore it from a backup. Then press **Reload sentences**. This message disappears by itself once every sentence loads."
+    },
+    "sentences_folder_unreadable": {
+      "title": "Sentence Manager cannot read the custom_sentences folder",
+      "description": "Home Assistant could not read the `custom_sentences` folder in its configuration folder, so Sentence Manager cannot count or check the saved sentences and its sensors show as unavailable. Usually the folder is a link (symlink) to another place, which Sentence Manager does not follow for safety, or Home Assistant is not allowed to read it.\n\nWhat to do: make `custom_sentences` a normal folder inside the Home Assistant configuration folder that Home Assistant can read, then press **Reload sentences** or restart Home Assistant. This message disappears by itself once the folder can be read."
     }
   }
 }

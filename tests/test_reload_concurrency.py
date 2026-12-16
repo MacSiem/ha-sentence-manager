@@ -51,6 +51,7 @@ def load_sources(storage_source):
            async_unregister_panel=lambda *a: None)
     module(pkg + ".services", async_register_services=lambda *a: None,
            async_unregister_services=lambda *a: None)
+    module(pkg + ".issues", async_clear_issues=lambda *a: None)
     component = SOURCE / "custom_components/ha_sentence_manager"
     def load(name, path, package=False):
         spec = importlib.util.spec_from_file_location(name, path,

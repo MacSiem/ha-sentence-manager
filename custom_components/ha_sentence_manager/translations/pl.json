@@ -144,19 +144,29 @@
   },
   "exceptions": {
     "sentence_not_found": {
-      "message": "Nie znaleziono zapisanego wpisu zdań o identyfikatorze {sentence_id}."
+      "message": "Nie znaleziono zapisanego wpisu zdań o identyfikatorze {sentence_id}. Mógł zostać usunięty albo jego plik się zmienił. Pobierz aktualne identyfikatory usługą Lista zdań i spróbuj ponownie."
     },
     "invalid_sentence": {
-      "message": "Wpis zdań jest nieprawidłowy: {error}"
+      "message": "Wpis zdań jest nieprawidłowy: {error}. Popraw pola i spróbuj ponownie."
     },
     "sentence_conflict": {
       "message": "Plik zdań zmienił się od ostatniego odczytu. Pobierz listę zdań ponownie i spróbuj jeszcze raz."
     },
     "blank_sentence": {
-      "message": "Zdanie nie może być puste ani składać się z samych spacji."
+      "message": "Zdanie nie może być puste ani składać się z samych spacji. Usuń pustą linię albo wpisz zdanie."
     },
     "invalid_sentence_template": {
       "message": "„{sentence}” nie jest poprawnym szablonem zdania Assist. Sprawdź, czy każdy nawias otwierający ma nawias zamykający."
+    }
+  },
+  "issues": {
+    "validation_problem": {
+      "title": "Assist nie może wczytać części zapisanych zdań",
+      "description": "Sentence Manager znalazł problemy w swoich plikach zdań. Liczba problemów: {errors}, liczba języków: {languages}. Pliki, których nie da się odczytać: {unreadable_file}. Wpisy o złym układzie: {invalid_structure}. Puste zdania: {blank_sentence}. Zdania z niezamkniętym nawiasem lub innym błędem szablonu: {invalid_sentence_template}. Dopóki problem istnieje, Assist może nie rozumieć żadnego własnego zdania w tym języku.\n\nCo zrobić: popraw albo usuń te wpisy w Sentence Manager. Jeśli plik `ha_sentence_manager_*.yaml` w folderze `custom_sentences` był edytowany ręcznie, popraw go tam albo przywróć z kopii zapasowej. Następnie naciśnij **Przeładuj zdania**. Ten komunikat zniknie sam, gdy wszystkie zdania się wczytają."
+    },
+    "sentences_folder_unreadable": {
+      "title": "Sentence Manager nie może odczytać folderu custom_sentences",
+      "description": "Home Assistant nie mógł odczytać folderu `custom_sentences` w folderze konfiguracji, więc Sentence Manager nie może policzyć ani sprawdzić zapisanych zdań, a jego czujniki są niedostępne. Zwykle folder jest dowiązaniem (symlinkiem) do innego miejsca, którego Sentence Manager ze względów bezpieczeństwa nie otwiera, albo Home Assistant nie ma prawa go odczytać.\n\nCo zrobić: niech `custom_sentences` będzie zwykłym folderem w folderze konfiguracji Home Assistant, który Home Assistant może odczytać. Potem naciśnij **Przeładuj zdania** albo uruchom ponownie Home Assistant. Ten komunikat zniknie sam, gdy folder da się odczytać."
     }
   }
 }

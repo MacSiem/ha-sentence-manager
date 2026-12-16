@@ -13,6 +13,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import DOMAIN, SIGNAL_SENTENCES_CHANGED
+from .issues import async_update_folder_issue, async_update_validation_issue
 from .storage import SentenceStorage
 from .websocket_api import all_household_can_read
 
@@ -39,12 +40,19 @@ class SentenceCountCoordinator(DataUpdateCoordinator[dict[str, Any] | None]):
         self.storage = storage
 
     async def _async_update_data(self) -> dict[str, Any] | None:
-        if not all_household_can_read(self.entry):
-            return None
+        # The repairs are for administrators and do not depend on the
+        # household read policy, so the files are checked in either case.
         try:
             summary = await self.storage.validation_summary()
         except (OSError, ValueError) as err:
+            async_update_folder_issue(self.hass, True)
+            if not all_household_can_read(self.entry):
+                return None
             raise UpdateFailed("Could not check managed sentences") from err
+        async_update_folder_issue(self.hass, False)
+        async_update_validation_issue(self.hass, summary)
+        if not all_household_can_read(self.entry):
+            return None
         try:
             count: int | None = len(await self.storage.list_all(require_complete=True))
         except (OSError, ValueError):
