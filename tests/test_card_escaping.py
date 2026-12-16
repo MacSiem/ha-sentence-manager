@@ -77,5 +77,11 @@ class CardEscapingTests(unittest.TestCase):
         self.assertIn("raise Unauthorized(context=call.context)", services_source)
 
 
+    def test_polish_texts_use_the_menu_names_of_polish_home_assistant(self) -> None:
+        card = CARD_PATH.read_text(encoding="utf-8")
+        self.assertIn("dodaj w Ustawienia → Urządzenia oraz usługi.", card)
+        self.assertNotRegex(card, r"Napraw(y|ach)\b|Urządzenia i usługi")
+
+
 if __name__ == "__main__":
     unittest.main()

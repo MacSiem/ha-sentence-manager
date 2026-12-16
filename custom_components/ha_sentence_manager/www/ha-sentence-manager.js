@@ -2765,7 +2765,7 @@ class HASentenceManager extends HTMLElement {
   }
   _integrationMissingHint() {
     return this._lang === 'pl'
-      ? 'Brak integracji ha_sentence_manager — zainstaluj ją z HACS i dodaj w Ustawienia → Urządzenia i usługi.'
+      ? 'Brak integracji ha_sentence_manager — zainstaluj ją z HACS i dodaj w Ustawienia → Urządzenia oraz usługi.'
       : 'The ha_sentence_manager integration is missing. Install it from HACS and add it under Settings → Devices & services.';
   }
 
