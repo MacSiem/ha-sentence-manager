@@ -161,7 +161,7 @@ test('the full card shows its title unless show_title is false', async t => {
   assert.ok(card.shadowRoot.querySelector('.tabs'));
 });
 
-test('household member: administrator actions are left out, not disabled; Test stays match-only', async t => {
+test('household member: administrator actions are greyed with the reason and do nothing; Test stays match-only', async t => {
   const { document } = shell(t);
   const tile = document.createElement('ha-sentence-manager');
   tile.setConfig({ type: 'custom:ha-sentence-manager', variant: 'compact' });
@@ -172,7 +172,8 @@ test('household member: administrator actions are left out, not disabled; Test s
   const card = document.createElement('ha-sentence-manager');
   card.setConfig({ type: 'custom:ha-sentence-manager' });
   document.body.append(card);
-  card.hass = hassFor({ admin: false });
+  const hass = hassFor({ admin: false });
+  card.hass = hass;
   await flush();
   // The Editor tab only held the read-only notice and is left out (5.4.1).
   assert.deepEqual([...card.shadowRoot.querySelectorAll('.tab-btn')].map(button => button.dataset.tab), ['ha-sentences', 'list', 'test', 'export', 'actions']);
@@ -184,8 +185,15 @@ test('household member: administrator actions are left out, not disabled; Test s
     for (const id of ['import-ha-btn', 'save-btn', 'new-sentence-btn', 'import-yaml-btn', 'yaml-input', 'trigger-input']) {
       assert.equal(content.querySelector('#' + id), null, `${tab}: ${id} left out`);
     }
-    assert.equal(content.querySelector('.sentence-actions'), null, `${tab}: no edit or delete`);
-    seen.push(...[...content.querySelectorAll('button')].filter(button => button.disabled).map(button => `${tab}:${button.id}`));
+    assert.equal(content.querySelector('[data-edit], [data-delete]'), null, `${tab}: no working edit or delete`);
+    for (const button of content.querySelectorAll('button[data-sm-admin-only]')) {
+      assert.equal(button.disabled, true, `${tab}: greyed`);
+      const reason = content.querySelector('#' + button.getAttribute('aria-describedby'));
+      assert.ok(reason && !reason.hidden, `${tab}: the reason is visible`);
+      assert.match(text(reason), /Only an administrator can create, change or delete sentences/);
+      button.click();
+    }
+    seen.push(...[...content.querySelectorAll('button')].filter(button => button.disabled && !button.hasAttribute('data-sm-admin-only')).map(button => `${tab}:${button.id}`));
   }
   // The report download waits for data; it is not an administrator action.
   assert.deepEqual(seen.filter(entry => !entry.endsWith(':download-sentence-report-btn')), []);

@@ -1990,6 +1990,19 @@ const SM_TAB_ROWS_CSS = `
 :host .tab-panel > :is(.ha-sentences-section, .test-section) > h2:first-child { margin-top:0 !important; }
 /* end 5.4.1 tab rows */`;
 
+// 5.4.2: admin-only controls a household member sees greyed with the reason,
+// and the bar that offers Undo for 30 seconds after a deletion.
+const SM_UNDO_MS = 30000;
+const SM_ACTIONS_CSS = `
+/* 5.4.2 actions */
+.sm-admin-reason { margin:0 0 12px; font-size:13px; line-height:1.5; color:var(--secondary-text-color,#64748b); }
+:host .btn[data-sm-admin-only]:disabled, :host .btn[aria-busy="true"] { opacity:.5; cursor:not-allowed; }
+.sm-undo { position:fixed; z-index:1001; inset-inline:12px; bottom:16px; max-width:480px; margin-inline:auto; box-sizing:border-box; display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding:10px 14px; border-radius:8px; background:var(--primary-text-color,#1f2937); color:var(--primary-background-color,#fff); font-size:14px; box-shadow:0 4px 16px rgba(0,0,0,.25); }
+.sm-undo > span { flex:1 1 180px; min-width:0; }
+.sm-undo > button { min-height:40px; padding:6px 14px; border:0; border-radius:6px; background:var(--primary-color,#03a9f4); color:var(--text-primary-color,#fff); font:inherit; font-weight:600; cursor:pointer; }
+.sm-undo > button:disabled { opacity:.6; cursor:default; }
+/* end 5.4.2 actions */`;
+
 // HA_PANEL_TOOLBAR_START
 // HA Tools panel toolbar 1.0.0: self-contained, no dependencies; copy as is.
 // A sidebar panel registered with panel_custom (embed_iframe: false) receives
@@ -2588,6 +2601,15 @@ class HASentenceManager extends HTMLElement {
 
   _requireSentenceAdmin() {
     if (!this._canManageSentences()) throw new Error(this._sentenceAdminMessage());
+  }
+
+  // A household member sees the administrator's controls greyed, with the
+  // reason once above them (5.4.2). The controls carry no action.
+  _sentenceAdminReason(id) {
+    return `<p class="sm-admin-reason" id="${id}" role="note">${_esc(this._sentenceAdminMessage())}</p>`;
+  }
+  _sentenceAdminButton(label, reasonId, extra = '') {
+    return `<button type="button" class="btn ${extra}" data-sm-admin-only disabled aria-describedby="${reasonId}" title="${_esc(this._sentenceAdminMessage())}">${label}</button>`;
   }
 
   _sentenceReadOnlyNotice() {
@@ -3443,8 +3465,14 @@ class HASentenceManager extends HTMLElement {
   async saveSentence() {
     if (this._sentenceSavePending) return;
     this._sentenceSavePending = true;
+    const button = this.shadowRoot?.querySelector('#save-btn');
+    if (button) { button.disabled = true; button.setAttribute('aria-busy', 'true'); }
     try { return await this._saveSentenceOnce(); }
-    finally { this._sentenceSavePending = false; }
+    finally {
+      this._sentenceSavePending = false;
+      const current = this.shadowRoot?.querySelector('#save-btn');
+      if (current) { current.disabled = false; current.removeAttribute('aria-busy'); }
+    }
   }
 
   _sentenceDraftSnapshot() {
@@ -3581,6 +3609,14 @@ class HASentenceManager extends HTMLElement {
 
   async deleteSentence(indexOrId) {
     if (!this._canManageSentences()) { this.showNotification(this._sentenceAdminMessage(), 'info'); return; }
+    // One tap is one request: a second tap while the first runs is ignored.
+    if (this._sentenceDeletePending) return;
+    this._sentenceDeletePending = true;
+    try { return await this._deleteSentenceOnce(indexOrId); }
+    finally { this._sentenceDeletePending = false; }
+  }
+
+  async _deleteSentenceOnce(indexOrId) {
     const epoch = this._dataEpoch;
     let sentence;
     if (typeof indexOrId === 'number') sentence = this.sentences[indexOrId];
@@ -3588,6 +3624,10 @@ class HASentenceManager extends HTMLElement {
     if (!sentence) return;
     const promptText = this._lang === 'pl' ? 'Usunąć to zdanie?' : 'Delete this sentence?';
     if (!confirm(promptText)) return;
+    // Everything needed to save the entry again exactly as it was.
+    const restore = { language: sentence.language, intent: sentence.intent,
+      sentences: (sentence._allSentences && sentence._allSentences.length ? sentence._allSentences : [sentence.trigger]).slice(),
+      slots: { ...(sentence.slots || {}) }, response: sentence.response || '' };
     try {
       const res = await this._apiDelete(sentence.id, sentence.revision);
       if (res && res.ok === false) {
@@ -3600,6 +3640,7 @@ class HASentenceManager extends HTMLElement {
       return;
     }
     if (this._disconnectPending || epoch !== this._dataEpoch) return;
+    this._offerSentenceUndo(restore, epoch);
     await this._reloadFromApi({ preserveDrafts: true, refreshGroup: true });
     if (this._disconnectPending || epoch !== this._dataEpoch) return;
     const reloaded = await this._apiReload();
@@ -3607,6 +3648,68 @@ class HASentenceManager extends HTMLElement {
     this.showNotification(this._lang === 'pl'
       ? (reloaded ? 'Zdanie usunięte. Żądanie przeładowania HA zakończone.' : 'Zdanie usunięte, ale nie potwierdzono przeładowania HA.')
       : (reloaded ? 'Sentence deleted. HA reload request completed.' : 'Sentence deleted, but HA reload is unconfirmed.'),
+      reloaded ? 'success' : 'error');
+  }
+
+  // Undo for 30 seconds after a deletion (5.4.2). The entry is saved again
+  // with the same language, intent, sentences, slots and response. The offer
+  // belongs to this card session: it ends on an account or role change and on
+  // disconnect, and one tap sends one request.
+  _offerSentenceUndo(restore, epoch) {
+    this._dropSentenceUndo();
+    const root = this.shadowRoot;
+    if (!root) return;
+    const pl = this._lang === 'pl';
+    const bar = document.createElement('div');
+    bar.className = 'sm-undo';
+    bar.setAttribute('role', 'status');
+    const label = document.createElement('span');
+    label.textContent = pl ? 'Zdanie usunięte. Możesz to cofnąć przez 30 sekund.' : 'Sentence deleted. You can undo this for 30 seconds.';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = pl ? 'Cofnij' : 'Undo';
+    bar.append(label, button);
+    const undo = { restore, epoch, bar, busy: false, timer: setTimeout(() => this._dropSentenceUndo(undo), SM_UNDO_MS) };
+    button.addEventListener('click', () => this.undoSentenceDelete());
+    this._sentenceUndo = undo;
+    root.appendChild(bar);
+  }
+
+  _dropSentenceUndo(only = null) {
+    const undo = this._sentenceUndo;
+    if (!undo || (only && only !== undo)) return;
+    clearTimeout(undo.timer);
+    undo.bar.remove();
+    this._sentenceUndo = null;
+  }
+
+  async undoSentenceDelete() {
+    const undo = this._sentenceUndo;
+    if (!undo || undo.busy) return;
+    if (!this._canManageSentences() || undo.epoch !== this._dataEpoch) { this._dropSentenceUndo(); return; }
+    undo.busy = true;
+    const button = undo.bar.querySelector('button');
+    if (button) button.disabled = true;
+    const pl = this._lang === 'pl';
+    const epoch = this._dataEpoch;
+    try {
+      await this._apiCreate({ ...undo.restore, sentences: undo.restore.sentences.slice(), slots: { ...undo.restore.slots } });
+    } catch (e) {
+      if (this._disconnectPending || epoch !== this._dataEpoch) return;
+      undo.busy = false;
+      if (button) button.disabled = false;
+      this.showNotification(`${pl ? 'Nie udało się przywrócić zdania' : 'Could not restore the sentence'}: ${_sentenceSaveErrorText(e, this._lang)}`, 'error');
+      return;
+    }
+    this._dropSentenceUndo(undo);
+    if (this._disconnectPending || epoch !== this._dataEpoch) return;
+    await this._reloadFromApi({ preserveDrafts: true, refreshGroup: true });
+    if (this._disconnectPending || epoch !== this._dataEpoch) return;
+    const reloaded = await this._apiReload();
+    if (this._disconnectPending || epoch !== this._dataEpoch) return;
+    this.showNotification(pl
+      ? (reloaded ? 'Zdanie przywrócone.' : 'Zdanie przywrócone, ale nie potwierdzono przeładowania HA.')
+      : (reloaded ? 'Sentence restored.' : 'Sentence restored, but HA reload is unconfirmed.'),
       reloaded ? 'success' : 'error');
   }
 
@@ -4157,7 +4260,7 @@ class HASentenceManager extends HTMLElement {
     return `
       <div class="tab-panel ${this.currentTab === 'list' ? 'active' : ''}" data-tab-content="list">
         <div class="list-section">
-          <h2>${this._lang === 'pl' ? 'Własne zdania' : 'Custom Sentences'}</h2>
+          <h2>${this._lang === 'pl' ? 'Własne zdania' : 'Custom Sentences'}</h2>${!this._canManageSentences() && this.sentences.length ? this._sentenceAdminReason('sm-admin-reason-list') : ''}
           <input type="text" id="search-input" placeholder="${this._lang === 'pl' ? 'Szukaj zdań...' : 'Search sentences...'}" class="search-input">
           <div class="sentences-list" data-sentence-private ${this._sentenceAccessPending ? 'hidden inert' : ''}>
             ${this.sentences.length === 0 && !this._apiError ? `<p class="empty-state">${emptyMessage}</p>` : ''}
@@ -4173,7 +4276,10 @@ class HASentenceManager extends HTMLElement {
                     ${this._canManageSentences() ? `<div class="sentence-actions">
                       ${hasEditor ? `<button class="btn btn-small" data-edit="${this.sentences.indexOf(s)}">${this._lang === 'pl' ? 'Edytuj' : 'Edit'}</button>` : ''}
                       <button class="btn btn-small btn-danger" data-delete="${this.sentences.indexOf(s)}">${this._lang === 'pl' ? 'Usuń' : 'Delete'}</button>
-                    </div>` : ''}
+                    </div>` : `<div class="sentence-actions">
+                      ${hasEditor ? this._sentenceAdminButton(this._lang === 'pl' ? 'Edytuj' : 'Edit', 'sm-admin-reason-list', 'btn-small') : ''}
+                      ${this._sentenceAdminButton(this._lang === 'pl' ? 'Usuń' : 'Delete', 'sm-admin-reason-list', 'btn-small btn-danger')}
+                    </div>`}
                   </div>
                 `).join('')}
               </div>
@@ -4312,7 +4418,11 @@ class HASentenceManager extends HTMLElement {
             <textarea id="yaml-input" class="yaml-editor" placeholder="${this._lang === 'pl' ? 'Wklej YAML tutaj...' : 'Paste YAML here...'}">${_esc(this._importDraft || '')}</textarea>
             <button class="btn btn-primary" id="import-yaml-btn" ${this._importBusy ? 'disabled' : ''}>${this._lang === 'pl' ? 'Importuj zdania' : 'Import Sentences'}</button>
             ${this._renderImportResult()}
-          </div>` : this._sentenceReadOnlyNotice()}
+          </div>` : `<div class="import-container" data-sm-admin-only>
+            <h3>${this._lang === 'pl' ? 'Import z YAML' : 'Import from YAML'}</h3>
+            ${this._sentenceAdminReason('sm-admin-reason-import')}
+            ${this._sentenceAdminButton(this._lang === 'pl' ? 'Importuj zdania' : 'Import Sentences', 'sm-admin-reason-import', 'btn-primary')}
+          </div>`}
         </div>
       </div>
     `;
@@ -5725,7 +5835,7 @@ canvas, .canvas-container canvas { width: 100%; height: 200px; border: 1px solid
           .slot-item { grid-template-columns: 1fr; }
         }
 
-${_RESPONSIVE_CONTROL_CSS}${SM_TAB_ROWS_CSS}
+${_RESPONSIVE_CONTROL_CSS}${SM_TAB_ROWS_CSS}${SM_ACTIONS_CSS}
 </style>
     `;
   }
@@ -5886,6 +5996,7 @@ ${_RESPONSIVE_CONTROL_CSS}${SM_TAB_ROWS_CSS}
 
   _invalidateSession(keepPublicReads = false) {
     this._dataEpoch++;
+    this._dropSentenceUndo();
     this._invalidateSentenceReads();
     this._sentenceAccessPending = false;
     clearInterval(this._sentenceRefreshTimer);
