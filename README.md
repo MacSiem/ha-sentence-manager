@@ -54,7 +54,7 @@ The configuration editor follows Home Assistant’s UI language. Its Language fi
 
 1. Open HACS → Integrations and search for **HA Sentence Manager** in the default catalog.
 2. Install **HA Sentence Manager** and **restart Home Assistant**.
-3. **Settings → Devices & services → Add Integration → HA Sentence Manager.**
+3. **Settings → Devices & services → Add integration → HA Sentence Manager.**
 4. Administrators can open **Sentence Manager** in the sidebar. On a phone, or with the sidebar hidden, the panel shows the Home Assistant toolbar with the menu button and the title. The Lovelace card is registered automatically — add `type: custom:ha-sentence-manager` to a dashboard if preferred.
 
 If it is absent from your HACS catalog, refresh HACS or add `https://github.com/MacSiem/ha-sentence-manager` under **Custom repositories** with category **Integration**.
