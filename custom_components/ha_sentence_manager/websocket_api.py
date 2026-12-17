@@ -118,14 +118,72 @@ async def _ws_list(
     connection.send_result(msg["id"], items)
 
 
+# Upper bounds for one sentence entry. Far above what the card or Home
+# Assistant's own intents use (at most a few dozen sentences of a few hundred
+# characters per entry, one or two slots); they only stop payloads that would
+# write an oversized YAML file into custom_sentences/.
+MAX_SENTENCES = 1000
+MAX_SENTENCE_LENGTH = 2000
+MAX_SLOTS = 100
+MAX_SLOT_NAME_LENGTH = 255
+MAX_SLOT_VALUE_LENGTH = 2000
+MAX_RESPONSE_LENGTH = 10000
+
+SENTENCES_FIELD = vol.All(
+    [vol.All(str, vol.Length(
+        max=MAX_SENTENCE_LENGTH,
+        msg=f"a sentence can be at most {MAX_SENTENCE_LENGTH} characters long",
+    ))],
+    vol.Length(max=MAX_SENTENCES, msg=f"at most {MAX_SENTENCES} sentences per entry"),
+)
+SLOTS_FIELD = vol.All(
+    {
+        vol.All(str, vol.Length(
+            max=MAX_SLOT_NAME_LENGTH,
+            msg=f"a slot name can be at most {MAX_SLOT_NAME_LENGTH} characters long",
+        )): vol.All(str, vol.Length(
+            max=MAX_SLOT_VALUE_LENGTH,
+            msg=f"a slot value can be at most {MAX_SLOT_VALUE_LENGTH} characters long",
+        )),
+    },
+    vol.Length(max=MAX_SLOTS, msg=f"at most {MAX_SLOTS} slots per entry"),
+)
+RESPONSE_FIELD = vol.All(str, vol.Length(
+    max=MAX_RESPONSE_LENGTH,
+    msg=f"a response can be at most {MAX_RESPONSE_LENGTH} characters long",
+))
+
 # Field rules shared by the card's WebSocket command and the create service.
 SENTENCE_CREATE_FIELDS: dict[Any, Any] = {
     vol.Required("intent"): str,
-    vol.Required("sentences"): [str],
+    vol.Required("sentences"): SENTENCES_FIELD,
     vol.Required("language"): str,
-    vol.Optional("slots", default=dict): {str: str},
-    vol.Optional("response", default=""): str,
+    vol.Optional("slots", default=dict): SLOTS_FIELD,
+    vol.Optional("response", default=""): RESPONSE_FIELD,
 }
+
+
+
+def _none_or(field: Any) -> Any:
+    """Allow None (storage clears the value) and keep the field's own error text."""
+    schema = vol.Schema(field)
+
+    def validate(value: Any) -> Any:
+        return None if value is None else schema(value)
+
+    return validate
+
+
+# The card's update patch: the same bounds; storage ignores other keys and
+# treats an empty slots/response value as "clear".
+SENTENCE_PATCH = vol.Schema(
+    {
+        vol.Optional("sentences"): SENTENCES_FIELD,
+        vol.Optional("slots"): _none_or(SLOTS_FIELD),
+        vol.Optional("response"): _none_or(RESPONSE_FIELD),
+    },
+    extra=vol.ALLOW_EXTRA,
+)
 
 
 @websocket_api.websocket_command(
@@ -167,7 +225,7 @@ async def _ws_create(
     {
         vol.Required("type"): "ha_sentence_manager/update",
         vol.Required("sentence_id"): str,
-        vol.Required("patch"): dict,
+        vol.Required("patch"): SENTENCE_PATCH,
         vol.Required("revision"): str,
     }
 )

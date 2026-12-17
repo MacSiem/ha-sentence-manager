@@ -41,7 +41,9 @@ def load_sources(storage_source):
     module("homeassistant.components.websocket_api", websocket_command=lambda s: identity,
            async_response=identity, require_admin=identity,
            ActiveConnection=object, async_register_command=lambda *a: None)
-    module("voluptuous", Required=lambda k, **kw: k, Optional=lambda k, **kw: k)
+    module("voluptuous", Required=lambda k, **kw: k, Optional=lambda k, **kw: k,
+           All=lambda *a, **kw: a, Length=lambda **kw: None,
+           Schema=lambda *a, **kw: a, ALLOW_EXTRA=object())
     pkg = "_lifecycle_proposal"
     module(pkg, __path__=[])
     async def noop(*args):
