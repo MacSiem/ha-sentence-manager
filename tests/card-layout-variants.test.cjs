@@ -26,6 +26,10 @@ function shell(t) {
   const dom = new JSDOM('', { runScripts: 'dangerously', pretendToBeVisual: true, url: 'http://localhost/', virtualConsole });
   const { window } = dom;
   window.scrollTo = () => {};
+  // The summary adds a date when the last change is more than 20 hours old;
+  // pin the clock to the fixture's day so the expected texts do not depend on
+  // the day the tests run.
+  window.Date.now = () => Date.parse('2026-12-07T12:00:00.000Z');
   window.addEventListener('error', event => errors.push(String(event.message)));
   installDialogHarness(window);
   window.eval(source);
@@ -121,8 +125,16 @@ test('button, tile, compact and full grids come from the layout module', t => {
 //     36-40 px at the sides);
 //  2. a household member's Editor tab (the tab only held the read-only notice)
 //     is left out: its button and its option in the narrow-card tab picker.
+// Named 5.4.2 exceptions:
+//  3. the "5.4.2 actions" stylesheet block right after the tab rows block
+//     (greyed administrator controls and the Undo bar after a deletion);
+//  4. a household member's Import from YAML shows its heading, the reason and
+//     the greyed Import button in place of the plain read-only notice.
 const LEGACY_GOLDEN = resolve(__dirname, 'fixtures/sm-5.3.1-full.json');
 const TAB_ROWS_541 = /\n\/\* 5\.4\.1 tab rows \*\/[\s\S]*?\/\* end 5\.4\.1 tab rows \*\//g;
+const ACTIONS_542 = /\n\/\* 5\.4\.2 actions \*\/[\s\S]*?\/\* end 5\.4\.2 actions \*\//g;
+const MEMBER_IMPORT_542 = /<div class="import-container" data-sm-admin-only="">[\s\S]*?<\/button>\s*<\/div>/;
+const MEMBER_NOTICE_531 = '<div role="status" style="padding:16px;line-height:1.6;color:var(--bento-text-secondary,#64748b);">Only an administrator can create, change or delete sentences. You can view and export saved sentences.</div>';
 const MEMBER_EDITOR_TAB = ['<button class="tab-btn " aria-pressed="false" data-tab="editor" data-sentence-tab-bound="1">✏️ Editor</button>',
   '<option value="editor">✏️ Editor</option>'];
 test('legacy full card renders byte for byte like 5.3.1 without variant', async () => {
@@ -138,7 +150,13 @@ test('legacy full card renders byte for byte like 5.3.1 without variant', async 
         expected = expected.replace(part, '');
       }
     }
-    assert.equal(html.replace(TAB_ROWS_541, ''), expected, name);
+    assert.equal((html.match(ACTIONS_542) || []).length, 1, `${name}: one 5.4.2 actions block`);
+    let actual = html.replace(TAB_ROWS_541, '').replace(ACTIONS_542, '');
+    if (name === 'member-export') {
+      assert.match(actual, MEMBER_IMPORT_542, 'the greyed member import');
+      actual = actual.replace(MEMBER_IMPORT_542, MEMBER_NOTICE_531);
+    }
+    assert.equal(actual, expected, name);
   }
   assert.match(golden.cases['admin-list'], /SyntheticLights/, 'the golden list shows the loaded sentences');
   assert.match(golden.cases['member-export'], /SyntheticBlinds/);
@@ -482,5 +500,5 @@ test('the version is the same in the banner, manifest, const and package metadat
   const constants = readFileSync(resolve(ROOT, 'custom_components/ha_sentence_manager/const.py'), 'utf8');
   assert.match(source.split('\n')[0], new RegExp(`ha-sentence-manager v${manifest.version.replace(/\./g, '\\.')} `));
   assert.match(constants, new RegExp(`^VERSION = "${manifest.version.replace(/\./g, '\\.')}"$`, 'm'));
-  assert.equal(manifest.version, '5.4.1');
+  assert.equal(manifest.version, '5.4.2');
 });

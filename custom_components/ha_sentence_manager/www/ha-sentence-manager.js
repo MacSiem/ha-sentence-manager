@@ -1,4 +1,4 @@
-/* HA Tools split — ha-sentence-manager v5.4.1 — uses ha_sentence_manager integration via WS API */
+/* HA Tools split — ha-sentence-manager v5.4.2 — uses ha_sentence_manager integration via WS API */
 (function() {
 'use strict';
 
@@ -378,7 +378,7 @@ const _escBase = (s) => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':
 const _esc = (s) => _escBase(_asText(s));
 
 // Card sizes, summary surface, full-card dialog, editor schema and guarded registration.
-// Provenance: ha-tools-shared shared/ha-tools-card-layout.js 1.0.3 SHA256 23dc9e1be8262e1f655f74cdb2d1e1de19738d269f8810832cf1f5a31af2a9a5
+// Provenance: ha-tools-shared shared/ha-tools-card-layout.js 1.0.3 SHA256 45e4c96468c05c4225e7baae58ec27b3c5b5a34ce98ee563c569f4849acfed14
 // HA_CARD_LAYOUT_START
 // HA Tools card layout DB1 1.0.3 (ha-tools-shared shared/ha-tools-card-layout.js):
 // variants, sections grid, appearance, tap/hold/double actions, small-card
@@ -970,7 +970,7 @@ background:var(--hat-l-bg);border:var(--hat-l-border);border-radius:var(--hat-l-
     const line = showState && (s.value || s.secondary) ? `<span class="hat-l-line">${s.value ? `<span class="hat-l-value">${esc(s.value)}</span>` : ''}${s.secondary && variant !== 'compact' ? `<span class="hat-l-secondary">${esc(s.secondary)}</span>` : ''}</span>` : '';
     const main = `<div class="hat-l-main" role="button" tabindex="0" data-hat-open data-hat-name="${esc(dialogName)}" aria-label="${esc(spoken || name || icon)}">`
       + (showIcon ? `<span class="hat-l-icon" aria-hidden="true"><ha-icon icon="${esc(icon)}"></ha-icon></span>` : '')
-      + `<span class="hat-l-text">${showName && name ? `<span class="hat-l-name">${esc(name)}</span>` : ''}${line}</span></div>`;
+      + `<span class="hat-l-text">${showName && name ? `<span class="hat-l-name" title="${esc(name)}">${esc(name)}</span>` : ''}${line}</span></div>`;
     const summaryRow = variant === 'compact' && showState && s.secondary ? `<div class="hat-l-summary">${esc(s.secondary)}</div>` : '';
     const buttons = actions.length ? `<div class="hat-l-actions">${actions.map(a => `<button type="button" data-hat-action="${esc(a.id)}" aria-label="${esc(a.label)}"${variant === 'button' ? ` title="${esc(a.label)}"` : ''}${a.disabled ? ' disabled' : ''}>${a.icon ? `<ha-icon icon="${esc(a.icon)}" aria-hidden="true"></ha-icon>` : ''}<span class="hat-l-action-label">${esc(a.label)}</span></button>`).join('')}</div>` : '';
     return `<div class="hat-l" data-variant="${variant}" data-appearance="${esc(APPEARANCES.includes(n.appearance) ? n.appearance : 'card')}" data-state="${s.state}"${style ? ` style="${esc(style)}"` : ''}>${main}${summaryRow}${buttons}</div>`;
@@ -1876,6 +1876,10 @@ function smClock(hass, stamp, now = Date.now()) {
   const format = hass?.locale?.time_format;
   if (format === '12') options.hourCycle = 'h12';
   else if (format === '24') options.hourCycle = 'h23';
+  // A 12-hour clock shows the hour like Home Assistant ("9:00 PM"); a 24-hour clock keeps two digits ("09:00").
+  let cycle = options.hourCycle;
+  if (!cycle) try { cycle = new Intl.DateTimeFormat(hass?.locale?.language || hass?.language || 'en', { hour: 'numeric' }).resolvedOptions().hourCycle; } catch (_) { cycle = 'h23'; }
+  if (cycle === 'h11' || cycle === 'h12') options.hour = 'numeric';
   if (Math.abs(now - date.getTime()) > 20 * 3600000) { options.day = 'numeric'; options.month = 'short'; }
   const zone = hass?.locale?.time_zone === 'local' ? null : hass?.config?.time_zone;
   const language = hass?.locale?.language || hass?.language || 'en';
@@ -1989,6 +1993,20 @@ const SM_TAB_ROWS_CSS = `
 :host .tab-panel > .ha-sentences-section, :host .tab-panel > .test-section { padding:0 !important; }
 :host .tab-panel > :is(.ha-sentences-section, .test-section) > h2:first-child { margin-top:0 !important; }
 /* end 5.4.1 tab rows */`;
+
+// 5.4.2: admin-only controls a household member sees greyed with the reason,
+// and the bar that offers Undo for 30 seconds after a deletion.
+const SM_UNDO_MS = 30000;
+const SM_ACTIONS_CSS = `
+/* 5.4.2 actions */
+.sm-admin-reason { margin:0 0 12px; font-size:13px; line-height:1.5; color:var(--secondary-text-color,#64748b); }
+:host .btn[data-sm-admin-only]:disabled, :host .btn[aria-busy="true"] { opacity:.5; cursor:not-allowed; }
+:host .btn-secondary:disabled, :host .btn-small:disabled, :host .btn-danger:disabled { opacity:.5; cursor:not-allowed; }
+.sm-undo { position:fixed; z-index:1001; inset-inline:12px; bottom:16px; max-width:480px; margin-inline:auto; box-sizing:border-box; display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding:10px 14px; border-radius:8px; background:var(--primary-text-color,#1f2937); color:var(--primary-background-color,#fff); font-size:14px; box-shadow:0 4px 16px rgba(0,0,0,.25); }
+.sm-undo > span { flex:1 1 180px; min-width:0; }
+.sm-undo > button { min-height:40px; padding:6px 14px; border:0; border-radius:6px; background:var(--primary-color,#03a9f4); color:var(--text-primary-color,#fff); font:inherit; font-weight:600; cursor:pointer; }
+.sm-undo > button:disabled { opacity:.6; cursor:default; }
+/* end 5.4.2 actions */`;
 
 // HA_PANEL_TOOLBAR_START
 // HA Tools panel toolbar 1.0.0: self-contained, no dependencies; copy as is.
@@ -2590,6 +2608,15 @@ class HASentenceManager extends HTMLElement {
     if (!this._canManageSentences()) throw new Error(this._sentenceAdminMessage());
   }
 
+  // A household member sees the administrator's controls greyed, with the
+  // reason once above them (5.4.2). The controls carry no action.
+  _sentenceAdminReason(id) {
+    return `<p class="sm-admin-reason" id="${id}" role="note">${_esc(this._sentenceAdminMessage())}</p>`;
+  }
+  _sentenceAdminButton(label, reasonId, extra = '') {
+    return `<button type="button" class="btn ${extra}" data-sm-admin-only disabled aria-describedby="${reasonId}" title="${_esc(this._sentenceAdminMessage())}">${label}</button>`;
+  }
+
   _sentenceReadOnlyNotice() {
     return `<div role="status" style="padding:16px;line-height:1.6;color:var(--bento-text-secondary,#64748b);">${_esc(this._sentenceAdminMessage())}</div>`;
   }
@@ -2674,7 +2701,7 @@ class HASentenceManager extends HTMLElement {
     const grouped = { language: null, languages: [], intents: Object.create(null), lists: Object.create(null) };
     const languages = new Set();
     for (const item of items) {
-      const intent = item.intent || 'Unknown';
+      const intent = item.intent || (this._lang === 'pl' ? 'Brak danych' : 'No data');
       (grouped.intents[intent] ||= []).push(...(item.sentences || []));
       if (typeof item.language === 'string' && item.language) languages.add(item.language);
     }
@@ -2716,7 +2743,7 @@ class HASentenceManager extends HTMLElement {
       if (this._disconnectPending || epoch !== this._dataEpoch || listGeneration !== this._sentenceListGeneration || !this._hass) return;
       if (e?.code === 'unauthorized') this._sentenceAccessPending = false;
       this._updateSentenceReadAccess(e);
-      this._apiError = this._sentenceReadDenied ? this._sentenceReadDeniedMessage() : e.message || String(e);
+      this._apiError = this._sentenceReadDenied ? this._sentenceReadDeniedMessage() : e?.code === 'unknown_command' ? this._integrationMissingHint() : e.message || String(e);
       if (background && this._apiError === previousError && !wasAccessPending) return;
       preserveDrafts ? this._renderPreservingDrafts() : this.render();
       return;
@@ -2743,8 +2770,8 @@ class HASentenceManager extends HTMLElement {
   }
   _integrationMissingHint() {
     return this._lang === 'pl'
-      ? 'Brak integracji ha_sentence_manager — zainstaluj ją z HACS i dodaj w Ustawienia → Urządzenia i usługi.'
-      : 'The ha_sentence_manager integration is missing. Install it from HACS and add it under Settings → Devices & services.';
+      ? 'Integracja HA Sentence Manager nie jest skonfigurowana. Zainstaluj ją z HACS, jeśli jej nie ma, a potem dodaj w Ustawienia → Urządzenia oraz usługi → Dodaj integrację → HA Sentence Manager.'
+      : 'The HA Sentence Manager integration is not set up. Install it from HACS if it is missing, then add it under Settings → Devices & services → Add integration → HA Sentence Manager.';
   }
 
   // v5: HA core does not expose a WS command to enumerate registered
@@ -2786,7 +2813,7 @@ class HASentenceManager extends HTMLElement {
     } catch (e) {
       if (this._disconnectPending || epoch !== this._dataEpoch || groupGeneration !== this._sentenceGroupGeneration || !this._hass) return;
       this._updateSentenceReadAccess(e);
-      this._haSentencesError = this._sentenceReadDenied ? this._sentenceReadDeniedMessage() : e?.message || String(e);
+      this._haSentencesError = this._sentenceReadDenied ? this._sentenceReadDeniedMessage() : e?.code === 'unknown_command' ? this._integrationMissingHint() : e?.message || String(e);
       this._apiError = this._haSentencesError;
       this._haSentences = null;
     }
@@ -3443,8 +3470,14 @@ class HASentenceManager extends HTMLElement {
   async saveSentence() {
     if (this._sentenceSavePending) return;
     this._sentenceSavePending = true;
+    const button = this.shadowRoot?.querySelector('#save-btn');
+    if (button) { button.disabled = true; button.setAttribute('aria-busy', 'true'); }
     try { return await this._saveSentenceOnce(); }
-    finally { this._sentenceSavePending = false; }
+    finally {
+      this._sentenceSavePending = false;
+      const current = this.shadowRoot?.querySelector('#save-btn');
+      if (current) { current.disabled = false; current.removeAttribute('aria-busy'); }
+    }
   }
 
   _sentenceDraftSnapshot() {
@@ -3581,6 +3614,14 @@ class HASentenceManager extends HTMLElement {
 
   async deleteSentence(indexOrId) {
     if (!this._canManageSentences()) { this.showNotification(this._sentenceAdminMessage(), 'info'); return; }
+    // One tap is one request: a second tap while the first runs is ignored.
+    if (this._sentenceDeletePending) return;
+    this._sentenceDeletePending = true;
+    try { return await this._deleteSentenceOnce(indexOrId); }
+    finally { this._sentenceDeletePending = false; }
+  }
+
+  async _deleteSentenceOnce(indexOrId) {
     const epoch = this._dataEpoch;
     let sentence;
     if (typeof indexOrId === 'number') sentence = this.sentences[indexOrId];
@@ -3588,6 +3629,10 @@ class HASentenceManager extends HTMLElement {
     if (!sentence) return;
     const promptText = this._lang === 'pl' ? 'Usunąć to zdanie?' : 'Delete this sentence?';
     if (!confirm(promptText)) return;
+    // Everything needed to save the entry again exactly as it was.
+    const restore = { language: sentence.language, intent: sentence.intent,
+      sentences: (sentence._allSentences && sentence._allSentences.length ? sentence._allSentences : [sentence.trigger]).slice(),
+      slots: { ...(sentence.slots || {}) }, response: sentence.response || '' };
     try {
       const res = await this._apiDelete(sentence.id, sentence.revision);
       if (res && res.ok === false) {
@@ -3600,6 +3645,7 @@ class HASentenceManager extends HTMLElement {
       return;
     }
     if (this._disconnectPending || epoch !== this._dataEpoch) return;
+    this._offerSentenceUndo(restore, epoch);
     await this._reloadFromApi({ preserveDrafts: true, refreshGroup: true });
     if (this._disconnectPending || epoch !== this._dataEpoch) return;
     const reloaded = await this._apiReload();
@@ -3607,6 +3653,68 @@ class HASentenceManager extends HTMLElement {
     this.showNotification(this._lang === 'pl'
       ? (reloaded ? 'Zdanie usunięte. Żądanie przeładowania HA zakończone.' : 'Zdanie usunięte, ale nie potwierdzono przeładowania HA.')
       : (reloaded ? 'Sentence deleted. HA reload request completed.' : 'Sentence deleted, but HA reload is unconfirmed.'),
+      reloaded ? 'success' : 'error');
+  }
+
+  // Undo for 30 seconds after a deletion (5.4.2). The entry is saved again
+  // with the same language, intent, sentences, slots and response. The offer
+  // belongs to this card session: it ends on an account or role change and on
+  // disconnect, and one tap sends one request.
+  _offerSentenceUndo(restore, epoch) {
+    this._dropSentenceUndo();
+    const root = this.shadowRoot;
+    if (!root) return;
+    const pl = this._lang === 'pl';
+    const bar = document.createElement('div');
+    bar.className = 'sm-undo';
+    bar.setAttribute('role', 'status');
+    const label = document.createElement('span');
+    label.textContent = pl ? 'Zdanie usunięte. Możesz to cofnąć przez 30 sekund.' : 'Sentence deleted. You can undo this for 30 seconds.';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = pl ? 'Cofnij' : 'Undo';
+    bar.append(label, button);
+    const undo = { restore, epoch, bar, busy: false, timer: setTimeout(() => this._dropSentenceUndo(undo), SM_UNDO_MS) };
+    button.addEventListener('click', () => this.undoSentenceDelete());
+    this._sentenceUndo = undo;
+    root.appendChild(bar);
+  }
+
+  _dropSentenceUndo(only = null) {
+    const undo = this._sentenceUndo;
+    if (!undo || (only && only !== undo)) return;
+    clearTimeout(undo.timer);
+    undo.bar.remove();
+    this._sentenceUndo = null;
+  }
+
+  async undoSentenceDelete() {
+    const undo = this._sentenceUndo;
+    if (!undo || undo.busy) return;
+    if (!this._canManageSentences() || undo.epoch !== this._dataEpoch) { this._dropSentenceUndo(); return; }
+    undo.busy = true;
+    const button = undo.bar.querySelector('button');
+    if (button) button.disabled = true;
+    const pl = this._lang === 'pl';
+    const epoch = this._dataEpoch;
+    try {
+      await this._apiCreate({ ...undo.restore, sentences: undo.restore.sentences.slice(), slots: { ...undo.restore.slots } });
+    } catch (e) {
+      if (this._disconnectPending || epoch !== this._dataEpoch) return;
+      undo.busy = false;
+      if (button) button.disabled = false;
+      this.showNotification(`${pl ? 'Nie udało się przywrócić zdania' : 'Could not restore the sentence'}: ${_sentenceSaveErrorText(e, this._lang)}`, 'error');
+      return;
+    }
+    this._dropSentenceUndo(undo);
+    if (this._disconnectPending || epoch !== this._dataEpoch) return;
+    await this._reloadFromApi({ preserveDrafts: true, refreshGroup: true });
+    if (this._disconnectPending || epoch !== this._dataEpoch) return;
+    const reloaded = await this._apiReload();
+    if (this._disconnectPending || epoch !== this._dataEpoch) return;
+    this.showNotification(pl
+      ? (reloaded ? 'Zdanie przywrócone.' : 'Zdanie przywrócone, ale nie potwierdzono przeładowania HA.')
+      : (reloaded ? 'Sentence restored.' : 'Sentence restored, but HA reload is unconfirmed.'),
       reloaded ? 'success' : 'error');
   }
 
@@ -4157,7 +4265,7 @@ class HASentenceManager extends HTMLElement {
     return `
       <div class="tab-panel ${this.currentTab === 'list' ? 'active' : ''}" data-tab-content="list">
         <div class="list-section">
-          <h2>${this._lang === 'pl' ? 'Własne zdania' : 'Custom Sentences'}</h2>
+          <h2>${this._lang === 'pl' ? 'Własne zdania' : 'Custom Sentences'}</h2>${!this._canManageSentences() && this.sentences.length ? this._sentenceAdminReason('sm-admin-reason-list') : ''}
           <input type="text" id="search-input" placeholder="${this._lang === 'pl' ? 'Szukaj zdań...' : 'Search sentences...'}" class="search-input">
           <div class="sentences-list" data-sentence-private ${this._sentenceAccessPending ? 'hidden inert' : ''}>
             ${this.sentences.length === 0 && !this._apiError ? `<p class="empty-state">${emptyMessage}</p>` : ''}
@@ -4173,7 +4281,10 @@ class HASentenceManager extends HTMLElement {
                     ${this._canManageSentences() ? `<div class="sentence-actions">
                       ${hasEditor ? `<button class="btn btn-small" data-edit="${this.sentences.indexOf(s)}">${this._lang === 'pl' ? 'Edytuj' : 'Edit'}</button>` : ''}
                       <button class="btn btn-small btn-danger" data-delete="${this.sentences.indexOf(s)}">${this._lang === 'pl' ? 'Usuń' : 'Delete'}</button>
-                    </div>` : ''}
+                    </div>` : `<div class="sentence-actions">
+                      ${hasEditor ? this._sentenceAdminButton(this._lang === 'pl' ? 'Edytuj' : 'Edit', 'sm-admin-reason-list', 'btn-small') : ''}
+                      ${this._sentenceAdminButton(this._lang === 'pl' ? 'Usuń' : 'Delete', 'sm-admin-reason-list', 'btn-small btn-danger')}
+                    </div>`}
                   </div>
                 `).join('')}
               </div>
@@ -4206,8 +4317,8 @@ class HASentenceManager extends HTMLElement {
           builtin: pl ? 'Wbudowane zdanie HA' : 'Built-in HA sentence',
           custom: pl ? 'Własne zdanie (custom sentence)' : 'Custom sentence',
           trigger: pl ? 'Wyzwalacz zdaniowy automatyzacji' : 'Automation sentence trigger',
-          unknown: pl ? 'Nieznane' : 'Unknown',
-        }[haResult.source] || (pl ? 'Nieznane' : 'Unknown');
+          unknown: pl ? 'Brak danych' : 'No data',
+        }[haResult.source] || (pl ? 'Brak danych' : 'No data');
         const summary = haResult.source === 'trigger'
           ? (pl ? 'Pasuje do wyzwalacza zdaniowego automatyzacji. Automatyzacja nie została uruchomiona, więc jej odpowiedź nie jest znana.' : 'Matches an automation sentence trigger. The automation was not run, so its response is not shown.')
           : haResult.outcome === 'closest'
@@ -4312,7 +4423,11 @@ class HASentenceManager extends HTMLElement {
             <textarea id="yaml-input" class="yaml-editor" placeholder="${this._lang === 'pl' ? 'Wklej YAML tutaj...' : 'Paste YAML here...'}">${_esc(this._importDraft || '')}</textarea>
             <button class="btn btn-primary" id="import-yaml-btn" ${this._importBusy ? 'disabled' : ''}>${this._lang === 'pl' ? 'Importuj zdania' : 'Import Sentences'}</button>
             ${this._renderImportResult()}
-          </div>` : this._sentenceReadOnlyNotice()}
+          </div>` : `<div class="import-container" data-sm-admin-only>
+            <h3>${this._lang === 'pl' ? 'Import z YAML' : 'Import from YAML'}</h3>
+            ${this._sentenceAdminReason('sm-admin-reason-import')}
+            ${this._sentenceAdminButton(this._lang === 'pl' ? 'Importuj zdania' : 'Import Sentences', 'sm-admin-reason-import', 'btn-primary')}
+          </div>`}
         </div>
       </div>
     `;
@@ -5725,7 +5840,7 @@ canvas, .canvas-container canvas { width: 100%; height: 200px; border: 1px solid
           .slot-item { grid-template-columns: 1fr; }
         }
 
-${_RESPONSIVE_CONTROL_CSS}${SM_TAB_ROWS_CSS}
+${_RESPONSIVE_CONTROL_CSS}${SM_TAB_ROWS_CSS}${SM_ACTIONS_CSS}
 </style>
     `;
   }
@@ -5886,6 +6001,7 @@ ${_RESPONSIVE_CONTROL_CSS}${SM_TAB_ROWS_CSS}
 
   _invalidateSession(keepPublicReads = false) {
     this._dataEpoch++;
+    this._dropSentenceUndo();
     this._invalidateSentenceReads();
     this._sentenceAccessPending = false;
     clearInterval(this._sentenceRefreshTimer);

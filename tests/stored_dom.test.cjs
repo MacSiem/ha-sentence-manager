@@ -3,7 +3,8 @@ const assert=require('node:assert/strict');
 const {readFileSync}=require('node:fs');
 const {resolve}=require('node:path');
 const repo=process.env.SENTENCE_QA_REPO || resolve(__dirname,'..');
-const {JSDOM}=require(resolve(repo,'node_modules/jsdom'));
+// The repository's own jsdom when installed, otherwise the one on NODE_PATH.
+const {JSDOM}=(()=>{try{return require(resolve(repo,'node_modules/jsdom'));}catch(_){return require('jsdom');}})();
 const payload='</textarea><img src=x onerror="window.__sentenceQA=1"> &lt;/textarea&gt; "quoted" żółć';
 function fixture(){
  const dom=new JSDOM('',{runScripts:'dangerously',pretendToBeVisual:true,url:'http://localhost/'});

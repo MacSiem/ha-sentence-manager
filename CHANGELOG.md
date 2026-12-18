@@ -1,5 +1,23 @@
 # Changelog
 
+## 5.4.2 (Unreleased)
+
+- Add two repairs that appear only when you have to act. **Assist cannot load some saved sentences** counts the problems by kind (unreadable files, wrong layout, empty sentences, template mistakes) and says how to fix them. **Sentence Manager cannot read the custom_sentences folder** appears when the folder is a symlink or cannot be read. Both are in English and Polish, carry counts only and disappear by themselves after the next successful check. The validation repair is shown to administrators also while household reading is restricted.
+- Service errors that the user can act on now say what to do next (a missing entry ID, an empty sentence, an invalid entry).
+- One tap sends one request: Save, Delete, Import and Undo ignore a second tap while the first request runs, and Save shows that it is busy.
+- After a deletion the card offers **Undo** for 30 seconds. It saves the entry again with the same language, intent, sentences, slots and response; the entry gets a new ID. The offer ends on an account or role change.
+- Household members see Edit and Delete on the Sentences list and Import in Import/Export greyed, with the reason above them, instead of the controls being left out. The Editor tab stays hidden for them, as in 5.4.1.
+- The Test tab still only checks the match and executes nothing.
+- Saving a sentence entry, from the card or with the create and update services, now has upper limits: 1000 sentences, 2000 characters per sentence, 100 slots (names up to 255 and values up to 2000 characters) and a 10000-character response. Normal entries are far below these limits. An entry above them is not saved and the error says which limit it went over.
+
+**Fixed**
+
+- The Test result and the list of Home Assistant sentences say **No data** (Polish: **Brak danych**) where they showed a raw "Unknown" / "Nieznane".
+- Times on a 12-hour clock show the hour like Home Assistant ("9:00 PM", not "09:00 PM"); 24-hour times stay "09:00".
+- When the integration is not loaded, the card says that HA Sentence Manager is not set up and where to add it (**Settings → Devices & services → Add integration → HA Sentence Manager**) instead of "Could not load sentences: Unknown command."
+- Greyed secondary, small and **Delete** buttons (for example **Retry failed** during an import) look unavailable.
+- A name that is cut off on a Button or Tile shows in full when you point at it. (The same change goes to the shared card layout module, ha-tools-shared 1.0.4.)
+
 ## 5.4.1 (2026-12-07)
 
 - The window opened from the `button`, `tile` and `compact` sizes shows the title once, in its own header. Keyboard focus stays inside the window, the dashboard behind it cannot be used while it is open, and focus returns to the card when it closes. Button and tile sizes follow the proportions of Bubble Card buttons.

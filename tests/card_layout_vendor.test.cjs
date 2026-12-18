@@ -10,12 +10,14 @@ const { test } = require('node:test');
 
 const root = path.resolve(__dirname, '..');
 const entry = 'custom_components/ha_sentence_manager/www/ha-sentence-manager.js';
-const PINNED = '23dc9e1be8262e1f655f74cdb2d1e1de19738d269f8810832cf1f5a31af2a9a5';
+// d057bff plus the full name in the title of a cut-off button/tile name (Energy Optimizer 4.1.2 copy);
+// goes to ha-tools-shared 1.0.4 at the next shared release, pinned here until then.
+const PINNED = '45e4c96468c05c4225e7baae58ec27b3c5b5a34ce98ee563c569f4849acfed14';
 
 test('the served card carries the exact shared card layout factory and its hash', () => {
   const layout = fs.readFileSync(path.join(root, 'shared', 'ha-tools-card-layout.js'));
   const sha = crypto.createHash('sha256').update(layout).digest('hex');
-  assert.equal(sha, PINNED, 'shared copy is ha-tools-shared d057bff');
+  assert.equal(sha, PINNED, 'shared copy is ha-tools-shared d057bff plus the name title');
   const canonical = layout.toString('utf8').split('// Node tests use the canonical factory;')[0].trimEnd();
   const source = fs.readFileSync(path.join(root, entry), 'utf8');
   const start = '// HA_CARD_LAYOUT_START\n', end = '\n// HA_CARD_LAYOUT_END';

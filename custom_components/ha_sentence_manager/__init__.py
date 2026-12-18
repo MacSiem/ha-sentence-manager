@@ -24,6 +24,7 @@ from .frontend import (
     async_unregister_card,
     async_unregister_panel,
 )
+from .issues import async_clear_issues
 from .services import async_register_services, async_unregister_services
 from .storage import SentenceStorage
 from .websocket_api import async_register_commands
@@ -93,6 +94,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not await hass.config_entries.async_unload_platforms(entry, _PLATFORMS):
         return False
     async_unregister_services(hass)
+    async_clear_issues(hass)
     bucket = hass.data.get(DOMAIN, {})
     bucket.pop("coordinator", None)
     storage = bucket.pop("storage", None)

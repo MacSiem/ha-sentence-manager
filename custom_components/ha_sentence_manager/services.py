@@ -40,7 +40,12 @@ from .storage import (
     SentenceStorage,
     validate_sentence_templates,
 )
-from .websocket_api import SENTENCE_CREATE_FIELDS
+from .websocket_api import (
+    RESPONSE_FIELD,
+    SENTENCE_CREATE_FIELDS,
+    SENTENCES_FIELD,
+    SLOTS_FIELD,
+)
 
 ATTR_RELOAD = "reload"
 ATTR_SENTENCE_ID = "sentence_id"
@@ -58,9 +63,9 @@ UPDATE_SCHEMA = vol.All(
             vol.Required(ATTR_SENTENCE_ID): str,
             # Same value types as the card's create command; update keeps the
             # language and intent encoded in the sentence ID.
-            vol.Optional("sentences"): [str],
-            vol.Optional("slots"): {str: str},
-            vol.Optional("response"): str,
+            vol.Optional("sentences"): SENTENCES_FIELD,
+            vol.Optional("slots"): SLOTS_FIELD,
+            vol.Optional("response"): RESPONSE_FIELD,
             vol.Optional(ATTR_REVISION): str,
             **_RELOAD_FIELD,
         }

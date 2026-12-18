@@ -6,7 +6,7 @@ Manage Home Assistant Assist custom sentences (intents, slots, responses) from a
 
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2025.2+-blue.svg?logo=homeassistant)](https://www.home-assistant.io/) [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE) [![Version](https://img.shields.io/github/v/release/MacSiem/ha-sentence-manager)](https://github.com/MacSiem/ha-sentence-manager/releases)
 
-Current version: **5.4.1**. Requires Home Assistant 2025.2 or later. Version 5.4.0 added small card sizes for dashboards (see [Card sizes](#card-sizes)) and sentence validation sensors; 5.4.1 refines the full-card window and the sidebar panel on phones.
+Current version: **5.4.2**. Requires Home Assistant 2025.2 or later. Version 5.4.0 added small card sizes for dashboards (see [Card sizes](#card-sizes)) and sentence validation sensors; 5.4.1 refines the full-card window and the sidebar panel on phones; 5.4.2 adds repairs that say what to do, Undo after a deletion and protection against double taps.
 
 ## How it works
 
@@ -54,7 +54,7 @@ The configuration editor follows Home Assistant’s UI language. Its Language fi
 
 1. Open HACS → Integrations and search for **HA Sentence Manager** in the default catalog.
 2. Install **HA Sentence Manager** and **restart Home Assistant**.
-3. **Settings → Devices & services → Add Integration → HA Sentence Manager.**
+3. **Settings → Devices & services → Add integration → HA Sentence Manager.**
 4. Administrators can open **Sentence Manager** in the sidebar. On a phone, or with the sidebar hidden, the panel shows the Home Assistant toolbar with the menu button and the title. The Lovelace card is registered automatically — add `type: custom:ha-sentence-manager` to a dashboard if preferred.
 
 If it is absent from your HACS catalog, refresh HACS or add `https://github.com/MacSiem/ha-sentence-manager` under **Custom repositories** with category **Integration**.
@@ -143,7 +143,7 @@ Layout options (all optional, also in the visual editor):
 |---|---|
 | **HA Sentences** (default) | Reads everything persisted via the integration and groups it by intent and by a guessed category (Lighting, Climate, Media, Covers, Security, Scenes, Other). |
 | **Editor** | Form to create or edit a sentence: trigger phrase, intent name, slots, HA response key, with quick-fill templates (Lights, Climate, Media, Covers, Locks, Scenes). |
-| **Sentences** | Searchable flat list of every persisted entry with Edit/Delete actions. |
+| **Sentences** | Searchable flat list of every persisted entry with Edit/Delete actions. After a deletion, **Undo** restores the entry for 30 seconds. |
 | **Test** | Asks Home Assistant's built-in Assist debug command (`conversation/agent/homeassistant/debug`) what the typed phrase matches: intent, slots, target entities, the matched sentence template and whether it is a built-in sentence, a custom sentence (with its file) or an automation sentence trigger. Nothing is executed: lights, locks and automations stay untouched. |
 | **Import/Export** | Exports the currently loaded sentences as a YAML text block, or bulk-imports pasted YAML (each parsed row is created individually through the same admin-only `create` command as the Editor tab). |
 | **Custom Actions** | A reference table of built-in HA Assist intents plus a form that generates automation YAML with one or two sentence triggers. Paste the result into the YAML editor of a new HA automation. A service is required; an entity target is optional. Generation and clipboard copying stay in the browser and never call a service or save an automation. Draft edits invalidate the old generated output. |
@@ -177,6 +177,13 @@ Every sentence is checked with the same template parser Assist uses before anyth
 Your entity IDs can differ; check them under **Settings → Devices & services → HA Sentence Manager**.
 
 The validation sensors check the managed `ha_sentence_manager_*.yaml` files the way Assist loads them, every minute and after every saved change, so a hand edit that breaks a file shows up without opening the card. They report counts only, never phrases, intents or file names. One error can stop Assist from understanding every sentence in that language, so treat any error as a problem. The entry and error counters have a measurement state class, so Home Assistant keeps long-term statistics for them. Like the entry counter, the validation sensors are unavailable while an administrator restricts household reading. Entities created by 5.3 keep their entity and unique IDs.
+
+Two repairs appear under **Settings → System → Repairs** only when you have to act, and disappear by themselves once the next check passes:
+
+- **Assist cannot load some saved sentences**: counts the problems by kind and says how to fix them (correct or delete the entries, or fix a hand-edited `ha_sentence_manager_*.yaml` file, then press **Reload sentences**). Unlike the sensors it is also shown while household reading is restricted, because it is only visible to administrators.
+- **Sentence Manager cannot read the custom_sentences folder**: the folder is a symlink, which is not followed for safety, or Home Assistant cannot read it. Make it a normal readable folder and press **Reload sentences**.
+
+Both carry counts only, never phrases, intents or file paths.
 
 The integration's diagnostics download contains the version, whether household reading is open, the number of selected accounts, the counts and the validation counts by kind, with no sentences, intents, account names or file paths.
 
@@ -288,7 +295,7 @@ with a sidecar `.ha_sentence_manager_HassLightSet.meta.yaml` holding the matchin
 ## FAQ
 
 **Can non-admin users see this card?**
-Yes, by default. Household accounts can browse and search saved sentences unless an administrator restricts reading under **Settings → Devices & services → HA Sentence Manager → Configure**; restricted accounts see a notice instead of the list. The `create`, `update`, `delete`, and `reload` WebSocket commands are admin-only — a non-admin who tries to save an edit gets a permission error from Home Assistant. The card hides privileged editor, import and delete controls for non-admins. Home Assistant independently enforces permissions on every mutation request. A role or account change clears the old draft and invalidates pending reads; ordinary language changes preserve drafts, slots, focus and selection.
+Yes, by default. Household accounts can browse and search saved sentences unless an administrator restricts reading under **Settings → Devices & services → HA Sentence Manager → Configure**; restricted accounts see a notice instead of the list. The `create`, `update`, `delete`, and `reload` WebSocket commands are admin-only — a non-admin who tries to save an edit gets a permission error from Home Assistant. Household members do not get the Editor tab; on the Sentences list and in Import/Export they see Edit, Delete and Import greyed, with the reason above them. Home Assistant independently enforces permissions on every mutation request. A role or account change clears the old draft and invalidates pending reads; ordinary language changes preserve drafts, slots, focus and selection.
 
 **Where are my sentences stored?**
 As plain YAML under `<config>/custom_sentences/<language>/`, one file per `(language, intent)` pair — the same location Home Assistant's own Assist reads. They're included in any standard HA config backup.
@@ -301,6 +308,9 @@ No. The bundled JS makes no `fetch`/`XMLHttpRequest`/external calls — everythi
 
 **What does the card use browser storage for, then?**
 Two UI-only preferences: whether the tip banner has been dismissed, and whether the donation banner has been dismissed. Never for sentence data — that always lives in Home Assistant storage.
+
+**What if I tap Save or Delete twice?**
+One tap sends one request: Save, Delete, Import and Undo ignore a second tap while the first one is still running. After a deletion, **Undo** stays available for 30 seconds and saves the entry again with the same language, intent, sentences, slots and response (it gets a new ID). The offer ends when you switch account or lose administrator rights.
 
 ## Changelog
 
