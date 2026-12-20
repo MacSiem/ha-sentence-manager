@@ -133,6 +133,7 @@ test('button, tile, compact and full grids come from the layout module', t => {
 const LEGACY_GOLDEN = resolve(__dirname, 'fixtures/sm-5.3.1-full.json');
 const TAB_ROWS_541 = /\n\/\* 5\.4\.1 tab rows \*\/[\s\S]*?\/\* end 5\.4\.1 tab rows \*\//g;
 const ACTIONS_542 = /\n\/\* 5\.4\.2 actions \*\/[\s\S]*?\/\* end 5\.4\.2 actions \*\//g;
+const EDITOR_ACTIONS_542 = /\n\/\* 5\.4\.2 editor actions \*\/[\s\S]*?\/\* end 5\.4\.2 editor actions \*\//g;
 const MEMBER_IMPORT_542 = /<div class="import-container" data-sm-admin-only="">[\s\S]*?<\/button>\s*<\/div>/;
 const MEMBER_NOTICE_531 = '<div role="status" style="padding:16px;line-height:1.6;color:var(--bento-text-secondary,#64748b);">Only an administrator can create, change or delete sentences. You can view and export saved sentences.</div>';
 const MEMBER_EDITOR_TAB = ['<button class="tab-btn " aria-pressed="false" data-tab="editor" data-sentence-tab-bound="1">✏️ Editor</button>',
@@ -151,7 +152,8 @@ test('legacy full card renders byte for byte like 5.3.1 without variant', async 
       }
     }
     assert.equal((html.match(ACTIONS_542) || []).length, 1, `${name}: one 5.4.2 actions block`);
-    let actual = html.replace(TAB_ROWS_541, '').replace(ACTIONS_542, '');
+    assert.equal((html.match(EDITOR_ACTIONS_542) || []).length, 1, `${name}: one 5.4.2 editor actions block`);
+    let actual = html.replace(TAB_ROWS_541, '').replace(ACTIONS_542, '').replace(EDITOR_ACTIONS_542, '');
     if (name === 'member-export') {
       assert.match(actual, MEMBER_IMPORT_542, 'the greyed member import');
       actual = actual.replace(MEMBER_IMPORT_542, MEMBER_NOTICE_531);

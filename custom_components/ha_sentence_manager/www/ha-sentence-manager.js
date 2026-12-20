@@ -5762,6 +5762,13 @@ canvas, .canvas-container canvas { width: 100%; height: 200px; border: 1px solid
   .form-group input, .form-group select, .form-group textarea { font-size: 16px !important; }
 }
 
+/* 5.4.2 editor actions */
+/* Editor actions wrap onto a new row instead of overflowing; labels never break mid-word. */
+.form-actions { flex-wrap: wrap; align-items: stretch; }
+.form-actions .btn { white-space: nowrap; margin-right: 0; min-width: 0; }
+.form-actions .btn-primary { flex: 1 1 160px; width: auto; }
+.form-actions .btn-secondary { flex: 0 0 auto; }
+/* end 5.4.2 editor actions */
 /* Layout follows the Lovelace card width, including narrow Sections columns. */
 @container (max-width: 560px) {
   .slot-item { grid-template-columns: minmax(0, 1fr); }

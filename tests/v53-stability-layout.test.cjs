@@ -162,3 +162,16 @@ test('narrow layout: prose breaks between words, pills stay on one line', async 
     assert.ok(rules('.intent-header').some(rule => /flex-wrap:\s*wrap/.test(rule)));
   } finally { dom.window.close(); }
 });
+
+test('editor form actions wrap and keep button labels intact (D1)', () => {
+  const rule = (selector) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const match = new RegExp('(?:^|\\n)\\s*' + escaped + '\\s*\\{([^}]*)\\}').exec(source.slice(source.indexOf('5.4.2 editor actions')));
+    assert.ok(match, `missing rule ${selector}`);
+    return match[1];
+  };
+  assert.match(rule('.form-actions'), /flex-wrap:\s*wrap/);
+  assert.match(rule('.form-actions .btn'), /white-space:\s*nowrap/);
+  assert.match(rule('.form-actions .btn-primary'), /width:\s*auto/);
+  assert.match(rule('.form-actions .btn-primary'), /flex:\s*1 1 \d+px/);
+});
