@@ -22,6 +22,7 @@ than raising.
 
 from __future__ import annotations
 
+import contextlib
 import glob
 from collections import Counter
 from functools import wraps
@@ -413,7 +414,8 @@ class SentenceStorage:
             temporary = None
         finally:
             if temporary is not None:
-                os.unlink(temporary)
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(temporary)
 
     # ---------------------------------------------------------------- metadata helpers
 

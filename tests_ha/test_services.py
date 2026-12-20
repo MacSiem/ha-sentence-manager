@@ -204,3 +204,28 @@ def test_services_yaml_has_no_inline_names_and_full_translations():
         for key in ("sentence_not_found", "invalid_sentence", "sentence_conflict"):
             assert strings["exceptions"][key]["message"]
         assert strings["entity"]["sensor"]["last_change"]["name"]
+
+
+async def test_inactive_administrator_is_refused(hass, setup, hass_admin_user):
+    await hass.auth.async_deactivate_user(hass_admin_user)
+    for service, data, response in (
+        ("list_sentences", {}, True),
+        ("create_sentence", {"language": "en", "intent": "HassTurnOn", "sentences": ["x"]}, False),
+        ("reload", {}, False),
+    ):
+        with pytest.raises(Unauthorized):
+            await _call(hass, service, data, user=hass_admin_user, response=response)
+
+
+async def test_automation_calls_work_but_list_hides_sentence_content(hass, setup, hass_admin_user):
+    created = await _call(hass, "create_sentence", {
+        "language": "en", "intent": "HassTurnOn", "sentences": ["secret phrase"],
+        "slots": {"name": "string"}, "response": "secret response",
+    })
+    assert created["id"].startswith("en:HassTurnOn:")
+    anonymous, = (await _call(hass, "list_sentences"))["sentences"]
+    assert set(anonymous) == {"id", "language", "intent", "revision"}
+    assert anonymous["id"] == created["id"]
+    full, = (await _call(hass, "list_sentences", user=hass_admin_user))["sentences"]
+    assert full["sentences"] == ["secret phrase"] and full["response"] == "secret response"
+    await _call(hass, "delete_sentence", {"sentence_id": created["id"]})

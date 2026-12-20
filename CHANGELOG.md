@@ -8,6 +8,7 @@
 - After a deletion the card offers **Undo** for 30 seconds. It saves the entry again with the same language, intent, sentences, slots and response; the entry gets a new ID. The offer ends on an account or role change.
 - Household members see Edit and Delete on the Sentences list and Import in Import/Export greyed, with the reason above them, instead of the controls being left out. The Editor tab stays hidden for them, as in 5.4.1.
 - The Test tab still only checks the match and executes nothing.
+- Services refuse an inactive account as well as a non-administrator. Called from an automation or script, `list_sentences` returns only `id`, `language`, `intent` and `revision`; people who are administrators still get the phrases, slots and responses.
 - Saving a sentence entry, from the card or with the create and update services, now has upper limits: 1000 sentences, 2000 characters per sentence, 100 slots (names up to 255 and values up to 2000 characters) and a 10000-character response. Normal entries are far below these limits. An entry above them is not saved and the error says which limit it went over.
 
 **Fixed**

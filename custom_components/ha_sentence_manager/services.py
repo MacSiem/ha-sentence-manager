@@ -12,6 +12,7 @@ from typing import Any
 
 import voluptuous as vol
 
+from homeassistant.auth.models import User
 from homeassistant.core import (
     HomeAssistant,
     ServiceCall,
@@ -52,6 +53,8 @@ ATTR_SENTENCE_ID = "sentence_id"
 ATTR_REVISION = "revision"
 ATTR_LANGUAGE = "language"
 
+_ANONYMOUS_LIST_FIELDS = ("id", "language", "intent", "revision")
+
 SERVICES = (SERVICE_RELOAD, SERVICE_CREATE, SERVICE_UPDATE, SERVICE_DELETE, SERVICE_LIST)
 
 _RELOAD_FIELD = {vol.Optional(ATTR_RELOAD, default=True): cv.boolean}
@@ -86,20 +89,22 @@ def _storage(hass: HomeAssistant) -> SentenceStorage:
     return hass.data[DOMAIN]["storage"]
 
 
-async def _async_require_admin(hass: HomeAssistant, call: ServiceCall) -> None:
+async def _async_require_admin(hass: HomeAssistant, call: ServiceCall) -> User | None:
     """Match Home Assistant's admin-service rule, including response services.
 
     Calls without a user (automations, scripts) are allowed, as for
-    ``async_register_admin_service``; 2025.2 cannot register response
-    services through that helper.
+    ``async_register_admin_service``, and get ``None``; 2025.2 cannot register
+    response services through that helper. A named user must exist, be active
+    and be an administrator.
     """
     if not call.context.user_id:
-        return
+        return None
     user = await hass.auth.async_get_user(call.context.user_id)
     if user is None:
         raise UnknownUser(context=call.context)
-    if not user.is_admin:
+    if not user.is_active or not user.is_admin:
         raise Unauthorized(context=call.context)
+    return user
 
 
 def _not_found(sentence_id: str) -> ServiceValidationError:
@@ -228,11 +233,18 @@ def async_register_services(hass: HomeAssistant) -> None:
         return {"id": sentence_id}
 
     async def _handle_list(call: ServiceCall) -> ServiceResponse:
-        await _async_require_admin(hass, call)
+        user = await _async_require_admin(hass, call)
         try:
             items = await _storage(hass).list_all(call.data.get(ATTR_LANGUAGE))
         except ValueError as err:
             raise _invalid(err) from err
+        if user is None:
+            # Automations and scripts get what they need to update or delete an
+            # entry, not the phrases, slots and responses themselves.
+            items = [
+                {key: item[key] for key in _ANONYMOUS_LIST_FIELDS if key in item}
+                for item in items
+            ]
         return {"sentences": items}
 
     registrations = (

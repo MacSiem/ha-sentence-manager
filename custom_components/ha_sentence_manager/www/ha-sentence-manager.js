@@ -2611,10 +2611,10 @@ class HASentenceManager extends HTMLElement {
   // A household member sees the administrator's controls greyed, with the
   // reason once above them (5.4.2). The controls carry no action.
   _sentenceAdminReason(id) {
-    return `<p class="sm-admin-reason" id="${id}" role="note">${_esc(this._sentenceAdminMessage())}</p>`;
+    return `<p class="sm-admin-reason" id="${_esc(id)}" role="note">${_esc(this._sentenceAdminMessage())}</p>`;
   }
   _sentenceAdminButton(label, reasonId, extra = '') {
-    return `<button type="button" class="btn ${extra}" data-sm-admin-only disabled aria-describedby="${reasonId}" title="${_esc(this._sentenceAdminMessage())}">${label}</button>`;
+    return `<button type="button" class="btn ${_esc(extra)}" data-sm-admin-only disabled aria-describedby="${_esc(reasonId)}" title="${_esc(this._sentenceAdminMessage())}">${_esc(label)}</button>`;
   }
 
   _sentenceReadOnlyNotice() {
@@ -4102,7 +4102,7 @@ class HASentenceManager extends HTMLElement {
   }
 
   _escapeHtml(str) {
-    return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    return _esc(str);
   }
 
   // Import HA's existing custom-sentence definitions into the integration store
@@ -4640,7 +4640,7 @@ class HASentenceManager extends HTMLElement {
         ${results.map(r => `
           <div class="test-match-item">
             <div class="match-intent">${_esc(r.intent)}</div>
-            <div class="match-trigger">Pattern: ${this.highlightSlots(_esc(r.sentence))}</div>
+            <div class="match-trigger">Pattern: ${this.highlightSlots(r.sentence)}</div>
             ${Object.keys(r.slots).length > 0 ? `
               <div class="match-slots">
                 Extracted: ${Object.entries(r.slots).map(([k, v]) => `<span class="slot-badge" title="${_esc(k)}=${_esc(v)}">${_esc(k)}=${_esc(v)}</span>`).join(' ')}

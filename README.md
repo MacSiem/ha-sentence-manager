@@ -152,14 +152,14 @@ Import/Export uses the card's `custom_sentences` list format, not an arbitrary H
 
 ## Services, entities and events
 
-All services are administrator-only when a user calls them; automations and scripts may call them. They use the same storage and validation as the card. After a successful create, update or delete they reload Assist sentences unless you set `reload: false`.
+All services are administrator-only when a user calls them (an inactive or non-administrator account is refused); automations and scripts may call them. They use the same storage and validation as the card. After a successful create, update or delete they reload Assist sentences unless you set `reload: false`.
 
 | Service | Description |
 |---|---|
 | `ha_sentence_manager.create_sentence` | Saves a new entry from `language`, `intent`, `sentences` and optional `slots` and `response`. Returns `{id}` when called with `response_variable`. |
 | `ha_sentence_manager.update_sentence` | Replaces `sentences`, `slots` and/or `response` of `sentence_id`. The language and intent stay the same. Optional `revision` (from `list_sentences`) rejects the change if the file changed since that read. |
 | `ha_sentence_manager.delete_sentence` | Deletes `sentence_id`; optional `revision` as above. |
-| `ha_sentence_manager.list_sentences` | Returns `{sentences: [...]}` with `id`, `language`, `intent`, `sentences`, `slots`, `response` and `revision` for each entry; optional `language` filter. Response only. |
+| `ha_sentence_manager.list_sentences` | Returns `{sentences: [...]}` with `id`, `language`, `intent`, `sentences`, `slots`, `response` and `revision` for each entry; optional `language` filter. Response only. Called from an automation or script (no user) it returns only `id`, `language`, `intent` and `revision`, without phrases, slots and responses. |
 | `ha_sentence_manager.reload` | Asks the `conversation` integration to reload custom sentence YAML files, for example after hand-editing a file or after several changes with `reload: false`. |
 
 Slot values are text; quote numbers in YAML (`level: "50"`).
