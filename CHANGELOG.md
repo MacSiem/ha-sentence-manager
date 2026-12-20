@@ -1,6 +1,6 @@
 # Changelog
 
-## 5.4.2 (Unreleased)
+## 5.4.2 (2026-12-20)
 
 - Add two repairs that appear only when you have to act. **Assist cannot load some saved sentences** counts the problems by kind (unreadable files, wrong layout, empty sentences, template mistakes) and says how to fix them. **Sentence Manager cannot read the custom_sentences folder** appears when the folder is a symlink or cannot be read. Both are in English and Polish, carry counts only and disappear by themselves after the next successful check. The validation repair is shown to administrators also while household reading is restricted.
 - Service errors that the user can act on now say what to do next (a missing entry ID, an empty sentence, an invalid entry).

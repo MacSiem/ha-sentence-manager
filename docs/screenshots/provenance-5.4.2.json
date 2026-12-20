@@ -1,0 +1,51 @@
+{
+  "version": "5.4.2",
+  "source_commit": "750a63088371269156b915273bd37bb46844e372",
+  "source_sha256": "523f68c2fc129ce63a7301cfa4164d0f0e48d753271d2171c8fc8bf5b861baeb",
+  "source_file": "custom_components/ha_sentence_manager/www/ha-sentence-manager.js",
+  "fixture": "docs/screenshots/_harness.html",
+  "synthetic": true,
+  "browser": "Google Chrome headless (new), DevTools Protocol",
+  "method": "Harness opened at viewport 1280 wide, Sentences or Import/Export tab selected through the card's own buttons; partial scene imports a 3-entry YAML with one invalid intent through the Import Sentences button; PNG clipped to the card's DOM bounds, no rendered UI changes or hidden controls.",
+  "files": [
+    {
+      "file": "card-sentences-light-5.4.2.png",
+      "sha256": "47bd5ccdf889de5f174a1889d66dda43e3a18af609ef881322da7c131756e6f0",
+      "bytes": 67185,
+      "theme": "light",
+      "scene": "light",
+      "pixel_crop": {
+        "x": 24,
+        "y": 57,
+        "width": 900,
+        "height": 808
+      }
+    },
+    {
+      "file": "card-sentences-dark-5.4.2.png",
+      "sha256": "c8f79d1a8bbb3376579725d111a48d4beebaa69efcee7ba079904d81efc72ee4",
+      "bytes": 66868,
+      "theme": "dark",
+      "scene": "dark",
+      "pixel_crop": {
+        "x": 24,
+        "y": 57,
+        "width": 900,
+        "height": 808
+      }
+    },
+    {
+      "file": "card-partial-import-5.4.2.png",
+      "sha256": "a582d5db6a8010065cd927338a35870679b4a9738c30d64dd5317d892a56016e",
+      "bytes": 141561,
+      "theme": "dark",
+      "scene": "partial",
+      "pixel_crop": {
+        "x": 24,
+        "y": 57,
+        "width": 900,
+        "height": 1602
+      }
+    }
+  ]
+}

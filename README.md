@@ -42,13 +42,13 @@ The configuration editor follows Home Assistant’s UI language. Its Language fi
 
 | Light | Dark |
 |---|---|
-| ![Sentences tab, light theme](docs/screenshots/card-sentences-light-5.1.0.png) | ![Sentences tab, dark theme](docs/screenshots/card-sentences-dark-5.1.0.png) |
+| ![Sentences tab, light theme](docs/screenshots/card-sentences-light-5.4.2.png) | ![Sentences tab, dark theme](docs/screenshots/card-sentences-dark-5.4.2.png) |
 
-*Sentences tab, captured on version 5.1.0 with synthetic demonstration phrases. Since 5.1.1, intent headings also show a readable label, for example “Light: set (HassLightSet)”. The card follows the Home Assistant theme.*
+*Sentences tab, captured on version 5.4.2 with synthetic demonstration phrases. Intent headings also show a readable label, for example “Light: set (HassLightSet)”. The card follows the Home Assistant theme.*
 
-![Partial import with a failed row and a results report](docs/screenshots/card-partial-import-5.1.0.png)
+![Partial import with a failed row and a results report](docs/screenshots/card-partial-import-5.4.2.png)
 
-*Import/Export tab, captured on version 5.1.0: two of three synthetic entries saved; the failed row stays visible for review and retry. These screenshots do not contain household data.*
+*Import/Export tab, captured on version 5.4.2: two of three synthetic entries saved; the failed row stays visible for review and retry. These screenshots do not contain household data.*
 
 ## Installation
 
