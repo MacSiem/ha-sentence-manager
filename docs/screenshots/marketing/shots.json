@@ -1,0 +1,61 @@
+{
+  "root": "/private/tmp/claude-501/s/313991504018/scratchpad/shots/render/ha-sentence-manager-v5.4.2",
+  "out": "/Volumes/Samsung_SSD/dev/repos/ha-sentence-manager-shots-20261221/docs/screenshots/marketing",
+  "dpr": 2,
+  "shots": [
+    {
+      "file": "01-ha-sentences-light.png",
+      "url": "/docs/screenshots/marketing/harness.html?theme=light&tab=ha-sentences&width=640",
+      "width": 640,
+      "selector": "ha-sentence-manager",
+      "wait": 1800,
+      "maxHeight": 955,
+      "actions": [
+        {
+          "eval": "(()=>{const r=document.querySelector('ha-sentence-manager').shadowRoot;['GoodNightRoutine','HassTurnOn','HassClimateSetTemperature','MediaPlayKitchenRadio','BlindsCloseArea','FrontDoorLockStatus','VacuumRoomClean'].forEach(n=>{const b=r.querySelector('[data-toggle-intent=\"'+n+'\"]'); if(b) b.click();});})()",
+          "after": 800
+        }
+      ]
+    },
+    {
+      "file": "02-test-light.png",
+      "url": "/docs/screenshots/marketing/harness.html?theme=light&tab=test&width=640",
+      "width": 640,
+      "selector": "ha-sentence-manager",
+      "wait": 1500,
+      "actions": [
+        {
+          "eval": "(()=>{const r=document.querySelector('ha-sentence-manager').shadowRoot;const i=r.querySelector('#test-input');i.value='set living room lights to 30 percent';i.dispatchEvent(new Event('input',{bubbles:true}));})()"
+        },
+        {
+          "click": "ha-sentence-manager >>> #test-ha-btn",
+          "after": 1000
+        }
+      ]
+    },
+    {
+      "file": "03-sentences-dark.png",
+      "url": "/docs/screenshots/marketing/harness.html?theme=dark&tab=list&width=640",
+      "width": 640,
+      "selector": "ha-sentence-manager",
+      "wait": 1800,
+      "maxHeight": 1085
+    },
+    {
+      "file": "04-custom-action-light.png",
+      "url": "/docs/screenshots/marketing/harness.html?theme=light&tab=actions&width=640",
+      "width": 640,
+      "selector": "ha-sentence-manager",
+      "wait": 1500,
+      "actions": [
+        {
+          "eval": "(()=>{const r=document.querySelector('ha-sentence-manager').shadowRoot;const set=(id,v)=>{const i=r.getElementById(id);i.value=v;};set('action-trigger-en','turn on movie mode');set('action-service','scene.turn_on');set('action-entity','scene.movie_mode');})()"
+        },
+        {
+          "click": "ha-sentence-manager >>> #btn-generate-action",
+          "after": 800
+        }
+      ]
+    }
+  ]
+}
