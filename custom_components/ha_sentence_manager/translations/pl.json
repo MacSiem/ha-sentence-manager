@@ -67,7 +67,7 @@
         },
         "sentences": {
           "name": "Zdania",
-          "description": "Jeden lub więcej szablonów zdań. Użyj [a|b] dla alternatyw i {slot} dla slotów."
+          "description": "Jeden lub więcej szablonów zdań. Użyj [a|b] dla opcjonalnych wariantów. Slot zapisz jako nazwę w nawiasach klamrowych."
         },
         "slots": {
           "name": "Sloty",

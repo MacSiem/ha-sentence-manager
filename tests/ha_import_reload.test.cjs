@@ -13,6 +13,7 @@ function fixture(lang = 'en') {
   card.sentences = [];
   const notices = [];
   card.showNotification = (...args) => notices.push(args);
+  card._apiList = async () => [];
   card._reloadFromApi = async () => {};
   return { dom, card, notices };
 }

@@ -2,10 +2,17 @@
 
 ## 5.4.3 (2026-12-22)
 
-- The Sentence Manager actions now stay available when the integration failed to start or was unloaded, so automations that use them are not reported as using unknown actions. Running one then shows a message that says what to do, in English or Polish.
+- Export and import in the card now keep everything: every phrase of an entry, its language, intent, slots and response, also with quotes, colons, `#`, emoji and line breaks. Before, only the first phrase was exported, and import saved every entry in Home Assistant's language. Exports made with older versions can still be imported.
+- Import only adds entries. An entry that is already saved is skipped, and a saved entry that has the same phrase but other details stays as it is. The result says how many entries were added, how many were skipped and why, and, after an error, which ones were saved.
+- **Import to editor** on the HA Sentences tab no longer adds second copies. An entry with several phrases stays one entry, in its own language. A pasted Home Assistant file now also keeps its slots and responses.
+- Numbers, lists and other values that are not text in the slots of a hand-edited file keep their type when you edit, export or import the entry. The actions accept them too.
+- When the integration failed to start, or was disabled or removed while Home Assistant is running, its actions stay available, so automations that use them are not reported as using unknown actions. Running one then shows a message that says what to do, in English or Polish. After you restart Home Assistant with the integration disabled or removed, Home Assistant does not load it, so the actions are missing until you enable or add it again.
 - When the integration is not loaded, saving, editing or deleting from a card that is still open now says so, in English or Polish, instead of a bare `'storage'` error.
 - A start that fails halfway now cleans up after itself, so you can reload the integration without restarting Home Assistant.
-- On the small card sizes, a validation error now also tints the card background red. Compact cards keep the same height for administrators and household members, and show the full text of a cut-off line when you point at it.
+- **Developer tools → Actions → Create sentence** shows the description of the Sentences field instead of a translation error.
+- A broken sentence file is reported in the log once, and again only after the file changes, instead of every time it is read.
+- When **Reload sentences** on a small card fails, one message says why.
+- On the small card sizes, a validation error now also tints the card background red, and the error text is easier to read in the light and dark theme. Compact cards keep the same height for administrators and household members, and show the full text of a cut-off line when you point at it.
 
 ## 5.4.2 (2026-12-20)
 

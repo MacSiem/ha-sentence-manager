@@ -67,7 +67,7 @@
         },
         "sentences": {
           "name": "Sentences",
-          "description": "One or more sentence templates. Use [a|b] for alternatives and {slot} for slots."
+          "description": "One or more sentence templates. Use [a|b] for optional alternatives. Write a slot as its name in curly brackets."
         },
         "slots": {
           "name": "Slots",

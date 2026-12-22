@@ -17,6 +17,7 @@ stateless and safe to register at integration setup.
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -26,7 +27,12 @@ from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant
 
 from .const import DOMAIN
-from .storage import InvalidSentenceError, SentenceConflictError, SentenceStorage
+from .storage import (
+    InvalidSentenceError,
+    SentenceConflictError,
+    SentenceStorage,
+    plain_slot_value,
+)
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -156,15 +162,30 @@ SENTENCES_FIELD = vol.All(
     ))],
     vol.Length(max=MAX_SENTENCES, msg=f"at most {MAX_SENTENCES} sentences per entry"),
 )
+
+
+def _slot_value(value: Any) -> Any:
+    """Accept text, or the JSON values a hand-edited file may hold, within one limit."""
+    if not isinstance(value, (str, bool, int, float, list, tuple, dict, type(None))):
+        raise vol.Invalid("expected str")
+    try:
+        plain = plain_slot_value(value)
+    except ValueError as err:
+        raise vol.Invalid(str(err)) from err
+    size = len(plain) if isinstance(plain, str) else len(json.dumps(plain, ensure_ascii=False))
+    if size > MAX_SLOT_VALUE_LENGTH:
+        raise vol.LengthInvalid(
+            f"a slot value can be at most {MAX_SLOT_VALUE_LENGTH} characters long"
+        )
+    return plain
+
+
 SLOTS_FIELD = vol.All(
     {
         vol.All(str, vol.Length(
             max=MAX_SLOT_NAME_LENGTH,
             msg=f"a slot name can be at most {MAX_SLOT_NAME_LENGTH} characters long",
-        )): vol.All(str, vol.Length(
-            max=MAX_SLOT_VALUE_LENGTH,
-            msg=f"a slot value can be at most {MAX_SLOT_VALUE_LENGTH} characters long",
-        )),
+        )): _slot_value,
     },
     vol.Length(max=MAX_SLOTS, msg=f"at most {MAX_SLOTS} slots per entry"),
 )

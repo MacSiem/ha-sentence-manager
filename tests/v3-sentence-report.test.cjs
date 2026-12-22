@@ -309,6 +309,7 @@ test('a connection replacement fences a pending import before another create or 
     f.card._apiCreate = () => { creates++; return new Promise(resolve => { finish = resolve; }); };
     f.card._apiReload = async () => { reloads++; return true; };
     const operation = f.card.importFromYaml('- trigger: "synthetic one"\n  intent: Synthetic\n- trigger: "synthetic two"\n  intent: Synthetic');
+    await flush();
     assert.equal(creates, 1);
     assert.equal(f.card.shadowRoot.querySelector('#download-sentence-report-btn').disabled, true);
     f.card.hass = { ...f.hass, connection: { ...f.connection, socket: { readyState: 1 } } };

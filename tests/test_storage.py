@@ -167,6 +167,64 @@ class NormalizeTests(unittest.TestCase):
         self.assertEqual(result["response"], "")
 
 
+class SlotValueTests(unittest.TestCase):
+    """Numbers, lists and maps of a hand-edited file survive list and update."""
+
+    SLOTS = {"level": 50, "on": True, "domain": ["light", "switch"], "deep": {"a": [1, {"b": None}]}, "name": "Lamp"}
+
+    def test_original_types_are_listed_next_to_the_text(self) -> None:
+        row = SentenceStorage._normalize("en:X:1", "en", "X", {"sentences": ["hi"], "slots": self.SLOTS})
+        self.assertEqual(row["slots"]["level"], "50")
+        self.assertEqual(row["slot_values"], self.SLOTS)
+        plain = SentenceStorage._normalize("en:X:1", "en", "X", {"sentences": ["hi"], "slots": {"name": "Lamp"}})
+        self.assertNotIn("slot_values", plain)
+
+    def test_an_alias_loop_is_listed_as_text(self) -> None:
+        loop: list = []
+        loop.append(loop)
+        row = SentenceStorage._normalize("en:X:1", "en", "X", {"sentences": ["hi"], "slots": {"a": loop}})
+        self.assertNotIn("slot_values", row)
+
+    def test_create_keeps_types_and_update_keeps_untouched_ones(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            storage = SentenceStorage(_FakeHass(folder))
+            storage._create_sync("en", "X", ["hi"], self.SLOTS, "", "en:X:v2_1")
+            row = storage._list_all_sync("en")[0]
+            self.assertEqual(row["slot_values"], self.SLOTS)
+            # The card's editor sends every slot back as the text it showed.
+            patch = {"slots": {**row["slots"], "level": "60"}}
+            self.assertTrue(storage._update_sync("en", "X", row["id"], patch, row["revision"]))
+            row = storage._list_all_sync("en")[0]
+            self.assertEqual(row["slot_values"], {**self.SLOTS, "level": "60"})
+
+
+class BrokenFileLogTests(unittest.TestCase):
+    """A broken file is in the log once per version, not on every read."""
+
+    def test_one_warning_per_version(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            hass = _FakeHass(folder)
+            path = Path(folder) / "custom_sentences" / "en" / "ha_sentence_manager_X.yaml"
+            path.parent.mkdir(parents=True)
+
+            def warnings(content: str | None, reads: int = 5) -> int:
+                if content is not None:
+                    path.write_text(content, encoding="utf-8")
+                with mock.patch.object(storage_module._LOGGER, "warning") as warning:
+                    for _ in range(reads):
+                        # A new instance is what a reload of the entry makes.
+                        SentenceStorage(hass)._list_all_sync(None)
+                return warning.call_count
+
+            for broken in ("intents: [", "just text", "intents: [1]\nlanguage: en\n"):
+                with self.subTest(broken=broken):
+                    self.assertEqual(warnings(broken), 1)
+                    self.assertEqual(warnings(None), 0)
+                    self.assertEqual(warnings(broken + "\n# edited"), 1)
+                    self.assertEqual(warnings("language: en\nintents: {}\n"), 0)
+                    self.assertEqual(warnings(broken), 1)
+
+
 class AlignedIdsTests(unittest.TestCase):
     def setUp(self) -> None:
         self.storage = SentenceStorage(_FakeHass(""))  # pure helpers need no filesystem access

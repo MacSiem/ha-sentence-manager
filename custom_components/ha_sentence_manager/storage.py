@@ -28,6 +28,7 @@ from collections import Counter
 from functools import wraps
 import hashlib
 import logging
+import math
 import os
 import stat
 import tempfile
@@ -134,6 +135,34 @@ def validate_sentence_templates(sentences: Any) -> list[str]:
     return result
 
 
+MAX_SLOT_DEPTH = 8
+_MAX_SAFE_INTEGER = 2**53 - 1
+
+
+def plain_slot_value(value: Any, depth: int = 0) -> Any:
+    """Return a slot value with built-in JSON types only.
+
+    Hand-edited files may hold numbers, booleans, lists or maps as slot values;
+    they are kept as they are. Anything JSON cannot carry (a date, a number
+    beyond 2^53) becomes its text. Raises ``ValueError`` when nested too deeply.
+    """
+    if isinstance(value, str):
+        return str(value)
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return int(value) if abs(value) <= _MAX_SAFE_INTEGER else str(value)
+    if isinstance(value, float):
+        return float(value) if math.isfinite(value) else str(value)
+    if isinstance(value, (list, tuple, dict)):
+        if depth >= MAX_SLOT_DEPTH:
+            raise ValueError("slot value is nested too deeply")
+        if isinstance(value, dict):
+            return {str(key): plain_slot_value(item, depth + 1) for key, item in value.items()}
+        return [plain_slot_value(item, depth + 1) for item in value]
+    return str(value)
+
+
 def _serialized_io(method):
     """Keep main YAML and IDs coherent across Home Assistant executor threads."""
     @wraps(method)
@@ -158,6 +187,9 @@ class SentenceStorage:
         # jobs retain their storage instance, so its lock must survive as well.
         bucket = hass.data.setdefault(DOMAIN, {})
         self._io_lock = bucket.setdefault("_storage_io_lock", threading.RLock())
+        # Path -> version of the broken file already reported in the log. Kept in
+        # the domain bucket so that a reload of the entry does not report it again.
+        self._reported: dict[str, str] = bucket.setdefault("_storage_reported", {})
 
     # ---------------------------------------------------------------- public
 
@@ -176,6 +208,9 @@ class SentenceStorage:
                 "slots": {str: str, ...},
                 "response": str,  # may be empty
             }
+
+        A hand-edited entry whose slots are not all text also has
+        ``slot_values``: the same slots with their original types.
 
         If ``language`` is given, only that language's files are scanned.
         Missing directories yield an empty list rather than an error.
@@ -361,27 +396,39 @@ class SentenceStorage:
         except FileNotFoundError:
             return None
 
+    def _warn_once(self, path: str, version: str, message: str, *args: Any) -> None:
+        """Log a broken file once per version; the file is read every few seconds."""
+        if self._reported.get(path) != version:
+            self._reported[path] = version
+            _LOGGER.warning(message, *args)
+
     def _load_with_revision(
         self, path: str, *, require_complete: bool = False
     ) -> tuple[dict[str, Any] | None, str | None]:
         """Parse the same bytes whose digest is sent to the card."""
+        raw = None
         try:
             with open(path, "rb") as handle:
                 raw = handle.read()
             loaded = yaml.safe_load(raw)
         except FileNotFoundError:
+            self._reported.pop(path, None)
             return None, None
         except (yaml.YAMLError, OSError) as err:
             if require_complete:
                 raise ValueError("Could not read managed sentences") from err
-            _LOGGER.warning("Failed to load %s: %s", path, err)
+            version = hashlib.sha256(raw).hexdigest() if raw is not None else f"unreadable: {err}"
+            self._warn_once(path, version, "Failed to load %s: %s", path, err)
             return None, None
+        revision = hashlib.sha256(raw).hexdigest()
         if not isinstance(loaded, dict):
             if require_complete:
                 raise ValueError("Invalid managed sentence file")
-            _LOGGER.warning("Unexpected top-level YAML shape in %s", path)
+            self._warn_once(path, revision, "Unexpected top-level YAML shape in %s", path)
             return None, None
-        return loaded, hashlib.sha256(raw).hexdigest()
+        if self._reported.get(path) != revision:
+            self._reported.pop(path, None)
+        return loaded, revision
 
     def _safe_load(self, path: str) -> dict[str, Any] | None:
         """Load a YAML file, returning ``None`` on missing/corrupt files."""
@@ -539,7 +586,7 @@ class SentenceStorage:
         response = entry.get("response") or ""
         if not isinstance(response, str):
             response = ""
-        return {
+        result = {
             "id": sentence_id,
             "language": language,
             "intent": intent,
@@ -547,6 +594,11 @@ class SentenceStorage:
             "slots": {str(k): str(v) for k, v in slots.items()},
             "response": response,
         }
+        if any(not isinstance(v, str) for v in slots.values()):
+            # Too deep for JSON (or an alias loop): only the text form is sent.
+            with contextlib.suppress(ValueError):
+                result["slot_values"] = plain_slot_value(slots)
+        return result
 
     # ---------------------------------------------------------------- list / get
 
@@ -573,7 +625,7 @@ class SentenceStorage:
                 continue
             for path in sorted(glob.glob(pattern)):
                 if os.path.commonpath((root, os.path.realpath(path))) != root:
-                    _LOGGER.warning("Skipping sentence path outside custom_sentences")
+                    self._warn_once(path, "outside", "Skipping sentence path outside custom_sentences")
                     continue
                 loaded, revision = self._load_with_revision(path, require_complete=require_complete)
                 if not loaded:
@@ -582,7 +634,7 @@ class SentenceStorage:
                 if not isinstance(intents, dict):
                     if require_complete:
                         raise ValueError("Invalid managed sentence intents")
-                    _LOGGER.warning("Malformed intents block in %s", path)
+                    self._warn_once(path, revision, "Malformed intents block in %s", path)
                     continue
                 for intent, block in intents.items():
                     if not isinstance(block, dict):
@@ -714,7 +766,7 @@ class SentenceStorage:
         previous_fingerprints = self._fingerprints(data)
         entry: dict[str, Any] = {
             "sentences": [str(s) for s in sentences],
-            "slots": {str(k): str(v) for k, v in slots.items()},
+            "slots": plain_slot_value(slots),
         }
         if response:
             entry["response"] = response
@@ -753,8 +805,13 @@ class SentenceStorage:
             if new_sentences is not None:
                 entry["sentences"] = new_sentences
             if "slots" in patch:
+                saved = entry.get("slots")
+                saved = {str(k): v for k, v in saved.items()} if isinstance(saved, dict) else {}
+                # The card edits slots as text. A value whose text is unchanged
+                # keeps its type (a number, a list) in the file.
                 entry["slots"] = {
-                    str(k): str(v) for k, v in (patch["slots"] or {}).items()
+                    k: saved[k] if k in saved and isinstance(v, str) and str(saved[k]) == v else v
+                    for k, v in plain_slot_value(patch["slots"] or {}).items()
                 }
             if "response" in patch:
                 response = patch["response"] or ""

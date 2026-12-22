@@ -70,3 +70,33 @@ for (const language of ['en', 'pl']) {
     assert.ok(!alert.includes('server text'));
   });
 }
+
+for (const language of ['en', 'pl']) test(`small card: a failed reload shows one message with the reason (${language})`, async t => {
+  const dom = new JSDOM('', { runScripts: 'dangerously', pretendToBeVisual: true, url: 'http://localhost/' });
+  t.after(() => dom.window.close());
+  const { window } = dom;
+  window.confirm = () => true;
+  window.eval(source);
+  const card = window.document.createElement('ha-sentence-manager');
+  const toasts = [];
+  window.addEventListener('hass-notification', event => toasts.push(event.detail.message));
+  card.setConfig({ type: 'custom:ha-sentence-manager', variant: 'compact' });
+  window.document.body.append(card);
+  card.hass = {
+    user: { id: 'admin-a', is_admin: true }, language, locale: { language }, config: { language, components: [] },
+    themes: { darkMode: false, themes: {} }, states: { 'sensor.count': { state: 'unavailable', attributes: {} } },
+    entities: { 'sensor.count': { entity_id: 'sensor.count', platform: 'ha_sentence_manager', translation_key: 'sentence_count' } },
+    services: { ha_sentence_manager: { reload: {} } }, callWS: async () => ({}),
+    // Like Home Assistant: its own message unless the caller turns it off.
+    callService: async (domain, service, data, target, notifyOnError = true) => {
+      if (notifyOnError) toasts.push('Home Assistant message');
+      throw { code: 'service_validation_error', translation_key: 'not_loaded', message: 'server text' };
+    },
+  };
+  await flush();
+  card.shadowRoot.querySelector('[data-hat-action="reload"]').click();
+  await flush();
+  assert.equal(toasts.length, 1);
+  assert.ok(toasts[0].includes(WORDS[language]), toasts[0]);
+  assert.match(toasts[0], language === 'pl' ? /^Nie udało się przeładować zdań\./ : /^The sentences could not be reloaded\./);
+});

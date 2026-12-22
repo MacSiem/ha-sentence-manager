@@ -16,7 +16,7 @@ Manage Home Assistant Assist custom sentences (intents, slots, responses) from a
 
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2025.2+-blue.svg?logo=homeassistant)](https://www.home-assistant.io/) [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE) [![Version](https://img.shields.io/github/v/release/MacSiem/ha-sentence-manager)](https://github.com/MacSiem/ha-sentence-manager/releases)
 
-Current version: **5.4.3**. Requires Home Assistant 2025.2 or later. Version 5.4.0 added small card sizes for dashboards (see [Card sizes](#card-sizes)) and sentence validation sensors; 5.4.1 refines the full-card window and the sidebar panel on phones; 5.4.2 adds repairs that say what to do, Undo after a deletion and protection against double taps; 5.4.3 keeps the services available when the integration is not loaded and recovers cleanly from a failed setup.
+Current version: **5.4.3**. Requires Home Assistant 2025.2 or later. Version 5.4.0 added small card sizes for dashboards (see [Card sizes](#card-sizes)) and sentence validation sensors; 5.4.1 refines the full-card window and the sidebar panel on phones; 5.4.2 adds repairs that say what to do, Undo after a deletion and protection against double taps; 5.4.3 makes export and import complete and free of duplicates, keeps the services available after a failed setup or while the integration is unloaded (see [Services, entities and events](#services-entities-and-events)) and recovers cleanly from a failed setup.
 
 ## How it works
 
@@ -40,7 +40,7 @@ Current version: **5.4.3**. Requires Home Assistant 2025.2 or later. Version 5.4
 
 ## Import and Assist results in 5.1
 
-A YAML import reports how many entries were saved and lists failed row ordinals with controlled reasons. A partial import stays **Partial**. **Retry failed rows only** reads the stored list first and retries the remaining entries, so an entry saved before a lost reply is not created again. Pasting new input with no recognized sentences clears the previous result and retry queue. Row ordinals are imported entries, not YAML line numbers.
+A YAML import reports how many entries were saved and lists failed row ordinals with controlled reasons. A partial import stays **Partial**. Every import reads the stored list first and only adds entries: an entry that is already saved is skipped, and a saved entry with the same phrase but other phrases, slots or response is left unchanged and named in the result. If the stored list cannot be read, nothing is saved. **Retry failed rows only** does the same for the remaining entries, so an entry saved before a lost reply is not created again. Pasting new input with no recognized sentences clears the previous result and retry queue. Row ordinals are imported entries, not YAML line numbers.
 
 Since 5.3.1, Assist tests only check the match and never execute the command. A match is **Success**, the closest intent with unmatched slots is **Partial**, and no match is **Error**. A missing or malformed reply is **Unconfirmed**, the command draft stays available and **Check again** repeats only the match check.
 
@@ -158,7 +158,7 @@ Layout options (all optional, also in the visual editor):
 | **Import/Export** | Exports the currently loaded sentences as a YAML text block, or bulk-imports pasted YAML (each parsed row is created individually through the same admin-only `create` command as the Editor tab). |
 | **Custom Actions** | A reference table of built-in HA Assist intents plus a form that generates automation YAML with one or two sentence triggers. Paste the result into the YAML editor of a new HA automation. A service is required; an entity target is optional. Generation and clipboard copying stay in the browser and never call a service or save an automation. Draft edits invalidate the old generated output. |
 
-Import/Export uses the card's `custom_sentences` list format, not an arbitrary Home Assistant configuration file. Exported phrases, responses and slot values preserve quotes and colons when pasted back into Import. The HA Sentences tab separately reads the integration's persisted Assist definitions.
+Import/Export uses the card's `custom_sentences` list format, not an arbitrary Home Assistant configuration file. The export holds the language, all phrases, intent, slots and response of every entry and is read back unchanged, including quotes, colons, `#`, emoji and line breaks. Exports from versions before 5.4.3 hold only the first phrase and no language; they still import, in Home Assistant's language. YAML that cannot be read exactly (for example with anchors, type tags such as `!!int`, or an unclosed quote) is refused with the line number. Unquoted slot values have the type Home Assistant gives them (`012` is 10, `12:30` is 750, `1e3` is text), so quote a value that has to stay text; dates, `.inf`, `.nan` and whole numbers beyond 2^53 are saved as text. The HA Sentences tab separately reads the integration's persisted Assist definitions.
 
 ## Services, entities and events
 
@@ -172,7 +172,9 @@ All services are administrator-only when a user calls them (an inactive or non-a
 | `ha_sentence_manager.list_sentences` | Returns `{sentences: [...]}` with `id`, `language`, `intent`, `sentences`, `slots`, `response` and `revision` for each entry; optional `language` filter. Response only. Called from an automation or script (no user) it returns only `id`, `language`, `intent` and `revision`, without phrases, slots and responses. |
 | `ha_sentence_manager.reload` | Asks the `conversation` integration to reload custom sentence YAML files, for example after hand-editing a file or after several changes with `reload: false`. |
 
-Slot values are text; quote numbers in YAML (`level: "50"`).
+Slot values are saved with the type you give: `level: 50` is a number, `level: "50"` is text. In `list_sentences`, `slots` always shows text; an entry with other types also has `slot_values` with the original values.
+
+The services stay available when the integration failed to start, also after a restart, and when you disable or remove it while Home Assistant is running; calling one then fails with a message that says what to do. If you restart Home Assistant while the integration is disabled or removed, Home Assistant does not load it: the services are missing, and automations that use them are reported as using an unknown action until you enable or add the integration again.
 
 Every sentence is checked with the same template parser Assist uses before anything is saved. An empty sentence or a template with an unclosed `(`, `[`, `{` or `<` is rejected with an error (`blank_sentence` or `invalid_sentence_template`) and the file is left unchanged, so one bad phrase cannot stop Assist from understanding the other sentences in that language. The card shows the same message in English or Polish. Sentences that are already in a file are not rechecked.
 

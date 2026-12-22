@@ -130,6 +130,14 @@ test('button, tile, compact and full grids come from the layout module', t => {
 //     (greyed administrator controls and the Undo bar after a deletion);
 //  4. a household member's Import from YAML shows its heading, the reason and
 //     the greyed Import button in place of the plain read-only notice.
+// Named 5.4.3 exceptions, Import/Export only:
+//  5. the YAML text itself (every phrase and the language of each entry), the
+//     sentence above it and the sentence that says what an import does.
+//     Their content is covered by tests/v543-import-roundtrip.test.cjs.
+const YAML_OUTPUT = /(<textarea id="yaml-output"[^>]*>)[\s\S]*?(<\/textarea>)/;
+const EXPORT_NOTE_543 = '<p>Copy this YAML to import the same entries later. It contains the language, all phrases, intent, slots and response of every entry.</p>';
+const EXPORT_NOTE_531 = '<p>Local YAML for re-import contains the complete sentence content. Copying to the clipboard preserves configuration.</p>';
+const IMPORT_NOTE_543 = /\n\s*<p>Import only adds new entries\.[^<]*<\/p>/;
 const LEGACY_GOLDEN = resolve(__dirname, 'fixtures/sm-5.3.1-full.json');
 const TAB_ROWS_541 = /\n\/\* 5\.4\.1 tab rows \*\/[\s\S]*?\/\* end 5\.4\.1 tab rows \*\//g;
 const ACTIONS_542 = /\n\/\* 5\.4\.2 actions \*\/[\s\S]*?\/\* end 5\.4\.2 actions \*\//g;
@@ -157,6 +165,11 @@ test('legacy full card renders byte for byte like 5.3.1 without variant', async 
     if (name === 'member-export') {
       assert.match(actual, MEMBER_IMPORT_542, 'the greyed member import');
       actual = actual.replace(MEMBER_IMPORT_542, MEMBER_NOTICE_531);
+    }
+    if (name.endsWith('-export')) {
+      assert.ok(actual.includes(EXPORT_NOTE_543), `${name}: the 5.4.3 export note`);
+      actual = actual.replace(EXPORT_NOTE_543, EXPORT_NOTE_531).replace(IMPORT_NOTE_543, '').replace(YAML_OUTPUT, '$1$2');
+      expected = expected.replace(YAML_OUTPUT, '$1$2');
     }
     assert.equal(actual, expected, name);
   }
@@ -267,7 +280,7 @@ test('compact shows the parts on their own line; narrow sizes show the number wi
   assert.match(css, /@container \(max-width:90px\)\{\.sm-v-short ha-icon\{display:inline-flex\}\}/);
   // Narrow value like Automation Analyzer: icon and number in the state colour;
   // neutral keeps the number in the text colour and the icon in the neutral colour.
-  assert.match(css, /\.sm-v-short\{display:none;align-items:center;gap:2px;font-weight:600;color:var\(--hat-l-state\)/);
+  assert.match(css, /\.sm-v-short\{display:none;align-items:center;gap:2px;font-weight:600;color:color-mix\(in srgb,var\(--hat-l-state\) 50%,/);
   assert.match(css, /\.hat-l\[data-state=idle\] \.sm-v-short\{color:var\(--primary-text-color\)\}/);
   assert.match(css, /\.sm-v-short ha-icon\{display:none;color:var\(--hat-l-state\)\}/);
   assert.match(css, /\.sm-v-short\{display:none;[^}]*\}/);
@@ -313,7 +326,7 @@ test('reload: administrator only, only with ha_sentence_manager.reload, asks fir
   card.shadowRoot.querySelector('[data-hat-action="reload"]').click();
   release({});
   await flush();
-  assert.deepEqual(admin.calls.services, [['ha_sentence_manager', 'reload', {}]]);
+  assert.deepEqual(admin.calls.services, [['ha_sentence_manager', 'reload', {}, null, false]], 'Home Assistant adds no second message');
   assert.deepEqual(toasts, ['Sentences reloaded.']);
   const enabled = card.shadowRoot.querySelector('[data-hat-action="reload"]');
   assert.equal(enabled.disabled, false);
@@ -321,7 +334,8 @@ test('reload: administrator only, only with ha_sentence_manager.reload, asks fir
   admin.hass.callService = async () => { throw new Error('denied'); };
   enabled.click();
   await flush();
-  assert.equal(toasts.at(-1), 'The sentences could not be reloaded.');
+  assert.equal(toasts.at(-1), 'The sentences could not be reloaded. denied');
+  assert.equal(toasts.length, 2, 'one message for one failure');
   assert.deepEqual(admin.calls.ws, [], 'the summary never reads over WebSocket');
   const tile = mount(admin.hass, { variant: 'tile', quick_actions: [] });
   await flush();

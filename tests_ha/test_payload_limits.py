@@ -129,3 +129,22 @@ async def test_services_reject_an_oversized_entry(hass, setup, oversized, messag
             blocking=True, return_response=True,
         )
     assert _files(hass) == before
+
+
+async def test_typed_slot_values_round_trip_over_the_websocket(hass, setup, hass_ws_client):
+    """Numbers, lists and maps in slots come back as they were sent; depth and size are limited."""
+    client = await hass_ws_client(hass)
+    entry = {"type": "ha_sentence_manager/create", "language": "en", "intent": "HassTurnOn", "sentences": ["turn on qa"]}
+    slots = {"level": 50, "domain": ["light", "switch"], "deep": {"a": [1, {"b: c": None}]}, "name": "Lamp: #1 💡"}
+    reply = await _ws(client, 1, **entry, slots=slots)
+    assert reply["success"], reply
+    rows = (await _ws(client, 2, type="ha_sentence_manager/list"))["result"]
+    assert rows[-1]["slot_values"] == slots
+    assert rows[-1]["slots"]["level"] == "50"
+
+    deep = "x"
+    for _ in range(12):
+        deep = [deep]
+    for msg_id, bad in ((3, {"a": deep}), (4, {"a": ["v" * MAX_SLOT_VALUE_LENGTH]})):
+        reply = await _ws(client, msg_id, **entry, slots=bad)
+        assert not reply["success"]

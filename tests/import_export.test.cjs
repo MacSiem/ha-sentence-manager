@@ -10,6 +10,7 @@ function fixture() {
   card._hass = { user: { is_admin: true }, config: { language: 'en' } };
   card._lang = 'en';
   card.showNotification = () => {};
+  card._apiList = async () => [];
   return { dom, card };
 }
 

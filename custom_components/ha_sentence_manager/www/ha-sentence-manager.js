@@ -1815,6 +1815,387 @@ function _sentenceNotLoadedText(lang) {
     : 'Sentence Manager is not loaded. Add it or enable it under Settings → Devices & services, or reload it there, and try again.';
 }
 
+// ===== YAML for export and import (5.4.3) =====
+// Export writes JSON-compatible double-quoted scalars and flow values, which are
+// valid YAML and keep quotes, colons, #, emoji and line breaks exactly.
+// Import reads the YAML people paste: this export, the export of older versions,
+// and Home Assistant custom_sentences files. Anything it cannot read exactly
+// (anchors, tags, broken quotes) stops with the line number; nothing is guessed.
+// Numbers get the point that YAML 1.1 needs (1.0e-7); without it they would come back as text.
+const _yamlQuote = value => {
+  if (Array.isArray(value)) return `[${value.map(_yamlQuote).join(', ')}]`;
+  if (value && typeof value === 'object') return `{${Object.entries(value).map(([key, item]) => `${_yamlQuote(key)}: ${_yamlQuote(item)}`).join(', ')}}`;
+  if (typeof value === 'number' && !Number.isSafeInteger(value)) return String(value).replace(/^(-?\d+)(?=e|$)/, '$1.0');
+  return _yamlText11(value);
+};
+const _yamlText11 = value => JSON.stringify(value).replace(/[\u007f-\u009f\u2028\u2029\ufeff]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+const _isRecord = value => !!value && typeof value === 'object' && !Array.isArray(value) && !(value instanceof _YamlPlain);
+// An unquoted value: its text is kept, and its type is decided by the field.
+class _YamlPlain { constructor(text) { this.text = text; } }
+const _yamlError = line => Object.assign(new Error(`YAML line ${line}`), { yamlLine: line });
+const _YAML_ESCAPES = { 0: '\0', a: '\x07', b: '\b', t: '\t', '\t': '\t', n: '\n', v: '\v', f: '\f', r: '\r', e: '\x1b', ' ': ' ', '"': '"', '/': '/', '\\': '\\', N: '\x85', _: '\xa0', L: '\u2028', P: '\u2029' };
+
+// Reads a quoted scalar that starts at `at`; null when its end is missing.
+function _yamlQuoted(text, at) {
+  const quote = text[at];
+  let out = '';
+  let kept = 0; // Escaped white space before a line break is content.
+  for (let i = at + 1; i < text.length; i++) {
+    const c = text[i];
+    if (c === quote) {
+      if (quote === "'" && text[i + 1] === "'") { out += "'"; i++; continue; }
+      return { value: out, end: i + 1 };
+    }
+    if (c === '\n') {
+      let breaks = 1, next = i + 1;
+      for (;;) {
+        while (text[next] === ' ' || text[next] === '\t') next++;
+        if (text[next] !== '\n') break;
+        breaks++; next++;
+      }
+      out = out.slice(0, kept) + out.slice(kept).replace(/[ \t]+$/, '') + (breaks === 1 ? ' ' : '\n'.repeat(breaks - 1));
+      i = next - 1;
+    } else if (c === '\\' && quote === '"') {
+      const e = text[++i];
+      const size = { x: 2, u: 4, U: 8 }[e];
+      if (size) {
+        const hex = text.slice(i + 1, i + 1 + size);
+        const code = /^[0-9a-f]+$/i.test(hex) && hex.length === size ? parseInt(hex, 16) : -1;
+        if (code < 0 || code > 0x10ffff) throw new Error('escape');
+        out += size === 8 ? String.fromCodePoint(code) : String.fromCharCode(code);
+        i += size;
+      } else if (e === '\n') {
+        // The break itself is dropped, blank lines after it are kept.
+        while (/[ \t\n]/.test(text[i + 1] || '')) if (text[++i] === '\n') out += '\n';
+      } else if (_hasOwn(_YAML_ESCAPES, e)) out += _YAML_ESCAPES[e];
+      else if (e === undefined) return null;
+      else throw new Error('escape');
+      kept = out.length;
+    } else out += c;
+  }
+  return null;
+}
+
+// Reads [a, b] or {a: b} that starts at `at`; null when its end is missing.
+// Only spaces, tabs and line breaks are white space in YAML; a non-breaking space is text.
+const _yamlTrim = text => text.replace(/^[ \t\n]+|[ \t\n]+$/g, '');
+const _yamlFold = text => text.replace(/[ \t]*\n[ \t\n]*/g, gap => '\n'.repeat(gap.split('\n').length - 2) || ' ');
+
+function _yamlFlow(text, at, depth = 0) {
+  if (depth > 40) throw new Error('depth');
+  let i = at;
+  const skip = () => {
+    for (;;) {
+      while (i < text.length && /[ \t\n]/.test(text[i])) i++;
+      if (text[i] !== '#' || !/[ \t\n,[\]{}]/.test(text[i - 1])) return;
+      while (i < text.length && text[i] !== '\n') i++;
+    }
+  };
+  const item = () => {
+    const c = text[i];
+    if (c === '[' || c === '{') { const r = _yamlFlow(text, i, depth + 1); if (r) i = r.end; return r; }
+    if (c === '"' || c === "'") { const r = _yamlQuoted(text, i); if (r) i = r.end; return r; }
+    if (/[&*!|>%@`?:]/.test(c) || (c === '-' && /[ \t\n,[\]{}]/.test(text[i + 1] || ' '))) throw new Error('unsupported');
+    const start = i;
+    while (i < text.length && !/[,\[\]{}]/.test(text[i]) && !(text[i] === ':' && (text[i + 1] === undefined || /[ \t\n,\[\]{}]/.test(text[i + 1]))) && !(text[i] === '#' && /[ \t\n]/.test(text[i - 1]))) i++;
+    return { value: new _YamlPlain(_yamlFold(_yamlTrim(text.slice(start, i)))) };
+  };
+  const map = text[i++] === '{';
+  const close = map ? '}' : ']';
+  const out = map ? Object.create(null) : [];
+  for (;;) {
+    skip();
+    if (i >= text.length) return null;
+    if (text[i] === close) return { value: out, end: i + 1 };
+    // {? "a long key" : value}, as PyYAML writes long keys.
+    if (map && text[i] === '?' && /[ \t\n]/.test(text[i + 1] || '')) { i++; skip(); if (i >= text.length) return null; }
+    const first = item();
+    if (!first) return null;
+    if (map && first.value instanceof _YamlPlain && !_yamlPlainKey(first.value.text)) throw new Error('key');
+    if (first.value instanceof _YamlPlain && !first.value.text) throw new Error('empty');
+    skip();
+    if (map) {
+      const key = _yamlText(first.value);
+      if (key === null || _hasOwn(out, key)) throw new Error('key');
+      if (text[i] === ':') {
+        i++; skip();
+        if (i >= text.length) return null;
+        if (text[i] === ',' || text[i] === '}') out[key] = new _YamlPlain('');
+        else { const value = item(); if (!value) return null; out[key] = value.value; }
+        skip();
+      } else out[key] = new _YamlPlain('');
+    } else out.push(first.value);
+    if (text[i] === ',') i++;
+    else if (i < text.length && text[i] !== close) throw new Error('separator');
+  }
+}
+
+// The text of a scalar, whatever its quoting; null for lists and maps.
+const _yamlText = value => typeof value === 'string' ? value : value instanceof _YamlPlain ? value.text : null;
+// A number as Home Assistant's YAML 1.1 reader sees it, else null: 012 is octal, 12:30 counts
+// in sixties, 1e3 is text. Text stays: dates, .inf, .nan and whole numbers beyond 2^53.
+function _yamlNumber(text) {
+  const [, sign, digits] = text.match(/^([-+]?)(.*)$/s);
+  const body = digits.replace(/_/g, '');
+  let number = null;
+  if (/^0b[01_]+$/.test(digits)) number = parseInt(body.slice(2), 2);
+  else if (/^0x[0-9a-fA-F_]+$/.test(digits)) number = parseInt(body.slice(2), 16);
+  else if (/^0[0-7_]+$/.test(digits)) number = parseInt(body, 8);
+  else if (/^(0|[1-9][0-9_]*)$/.test(digits)) number = Number(body);
+  else if (/^[1-9][0-9_]*(:[0-5]?[0-9])+$/.test(digits)) number = body.split(':').reduce((sum, part) => sum * 60 + Number(part), 0);
+  if (number !== null) return Number.isSafeInteger(number) ? (sign === '-' ? -number : number) : null;
+  if (/^[0-9][0-9_]*\.[0-9_]*([eE][-+][0-9]+)?$/.test(digits) || (!sign && /^\.[0-9][0-9_]*([eE][-+][0-9]+)?$/.test(digits))) number = Number(body);
+  else if (/^[0-9][0-9_]*(:[0-5]?[0-9])+\.[0-9_]*$/.test(digits)) number = body.split(':').reduce((sum, part) => sum * 60 + Number(part), 0);
+  return number !== null && Number.isFinite(number) ? (sign === '-' ? -number : number) : null;
+}
+// A typed value as Home Assistant reads it (YAML 1.1 words and numbers).
+function _yamlTyped(value) {
+  if (value instanceof _YamlPlain) {
+    const text = value.text;
+    if (/^(~|null|Null|NULL|)$/.test(text)) return null;
+    if (/^(true|True|TRUE|yes|Yes|YES|on|On|ON)$/.test(text)) return true;
+    if (/^(false|False|FALSE|no|No|NO|off|Off|OFF)$/.test(text)) return false;
+    return _yamlNumber(text) ?? text;
+  }
+  if (Array.isArray(value)) return value.map(_yamlTyped);
+  if (_isRecord(value)) return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, _yamlTyped(item)]));
+  return value;
+}
+
+// Unquoted, `yes:` or `012:` names something else in Home Assistant (True, 10) and `<<:`
+// merges maps. Such a name has to be quoted.
+const _yamlPlainKey = text => {
+  const typed = _yamlTyped(new _YamlPlain(text));
+  return text !== '<<' && (typeof typed === 'string' || (typeof typed === 'number' && String(typed) === text && !Object.is(typed, -0)));
+};
+// True for unquoted text such as "[in {area}] lights on": the first bracket closes on this
+// line and more text follows. Anything else that starts with a bracket is a list or a map.
+function _yamlTemplate(text) {
+  let open = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if ((c === '"' || c === "'") && /[[{,: ]/.test(text[i - 1] || '')) {
+      let quoted = null;
+      try { quoted = _yamlQuoted(text, i); } catch (_) { return false; }
+      if (quoted) { i = quoted.end - 1; continue; }
+    }
+    if (c === '[' || c === '{') open++;
+    else if ((c === ']' || c === '}') && --open === 0) return !/^[ \t]*(#.*)?$/.test(text.slice(i + 1));
+  }
+  return false;
+}
+
+function _parseYaml(source) {
+  const lines = String(source).replace(/^\ufeff/, '').replace(/\r\n?/g, '\n').split('\n');
+  let at = 0;
+  let depth = 0;
+  // YAML 1.1 readers break lines here, others do not: refuse instead of guessing.
+  const odd = lines.findIndex(line => /[\u0085\u2028\u2029]/.test(line));
+  if (odd >= 0) throw _yamlError(odd + 1);
+  const comment = text => /^[ \t\n]*(#|$)/.test(text);
+  const endsHere = text => /^[ \t]*(#.*)?$/.test(text);
+  const strip = text => text.replace(/[ \t\n]#.*$/, '').replace(/[ \t\n]+$/, '');
+  const peek = () => {
+    for (; at < lines.length; at++) {
+      const line = lines[at];
+      if (comment(line) || /^(---|\.\.\.)[ \t\n]*$/.test(line)) continue;
+      const indent = line.match(/^ */)[0].length;
+      if (line[indent] === '\t') throw _yamlError(at + 1);
+      return { indent, text: line.slice(indent) };
+    }
+    return null;
+  };
+  // {key, offset} when the line starts a "key: value" pair. offset: where the value starts.
+  const keyOf = text => {
+    if (text[0] === '"' || text[0] === "'") {
+      let r = null;
+      try { r = _yamlQuoted(text, 0); } catch (_) { return null; }
+      const colon = r && text.slice(r.end).match(/^[ \t\n]*:(?=[ \t\n]|$)/);
+      return colon ? { key: r.value, offset: r.end + colon[0].length } : null;
+    }
+    if (/^[[{#&*!|>%@`]/.test(text) || /^[-?]([ \t\n]|$)/.test(text)) return null;
+    const colon = text.search(/:([ \t\n]|$)/);
+    if (colon < 1 || /[ \t\n]#/.test(text.slice(0, colon))) return null;
+    if (!_yamlPlainKey(_yamlTrim(text.slice(0, colon)))) throw _yamlError(at + 1);
+    return { key: text.slice(0, colon).replace(/[ \t\n]+$/, ''), offset: colon + 1 };
+  };
+  const block = (header, min) => {
+    const match = header.match(/^([|>])([-+]?)([1-9]?)([-+]?)[ \t\n]*(#.*)?$/);
+    if (!match) throw _yamlError(at + 1);
+    const chomp = match[2] || match[4];
+    let indent = match[3] ? min - 1 + Number(match[3]) : null;
+    const body = [];
+    for (at++; at < lines.length; at++) {
+      const line = lines[at];
+      const own = line.match(/^ */)[0].length;
+      if (own === line.length) { body.push(indent === null ? '' : line.slice(indent)); continue; }
+      if (indent === null) { if (own < min) break; indent = own; }
+      if (own < indent) break;
+      body.push(line.slice(indent));
+    }
+    let tail = 0;
+    while (body.length && body[body.length - 1] === '') { body.pop(); tail++; }
+    let out = '';
+    if (match[1] === '|') out = body.join('\n');
+    else {
+      // Lines are joined with a space; blank lines and more indented lines keep their breaks.
+      let last = null, blanks = 0;
+      for (const line of body) {
+        if (line === '') { blanks++; continue; }
+        const kept = last !== null && (/^[ \t]/.test(line) || /^[ \t]/.test(last));
+        out += (kept ? '\n' : last !== null && !blanks ? ' ' : '') + '\n'.repeat(blanks) + line;
+        last = line; blanks = 0;
+      }
+    }
+    if (body.length && chomp !== '-') out += '\n';
+    if (chomp === '+') out += '\n'.repeat(tail);
+    return out;
+  };
+  // A value that starts with `text` on the current line; `min` is the least indent of its next lines.
+  const scalar = (text, min) => {
+    const start = at + 1;
+    const c = text[0];
+    if (c === '|' || c === '>') return block(text, min);
+    if (/^([&*!%@`]|[?-]([ \t\n]|$))/.test(text)) throw _yamlError(start);
+    if (c === '"' || c === "'" || c === '[' || c === '{') {
+      const read = value => c === '"' || c === "'" ? _yamlQuoted(value, 0) : _yamlFlow(value, 0);
+      let result = null;
+      let full = text;
+      try {
+        result = read(text);
+        if (!result) { full = [text, ...lines.slice(at + 1)].join('\n'); result = read(full); if (!result) throw new Error('end'); }
+      } catch (_) { result = null; if (full !== text || c === '"' || c === "'") throw _yamlError(start); }
+      if (result) {
+        const used = full.slice(0, result.end).split('\n').length - 1;
+        const rest = full.slice(result.end).split('\n', 1)[0];
+        if (endsHere(rest)) {
+          at += used + 1;
+          // A template such as [turn|switch] is text when the field wants text.
+          if (typeof result.value !== 'string' && !used) Object.defineProperty(result.value, _YAML_RAW, { value: full.slice(0, result.end) });
+          return result.value;
+        }
+        if (used) throw _yamlError(start);
+      }
+      // "[turn|switch] on the light" without quotes: not a list, so it is a sentence.
+      if (typeof result?.value === 'string' || !_yamlTemplate(text)) throw _yamlError(start);
+      at++;
+      return new _YamlPlain(strip(text));
+    }
+    let out = strip(text);
+    const commented = out !== text.replace(/[ \t\n]+$/, '');
+    at++;
+    let blanks = 0;
+    let next = at;
+    while (!commented && next < lines.length) {
+      const line = lines[next];
+      if (!_yamlTrim(line)) { blanks++; next++; continue; }
+      const own = line.match(/^ */)[0].length;
+      if (own < min || line.replace(/^[ \t\n]+/, '')[0] === '#') break;
+      if (keyOf(line.replace(/^[ \t\n]+/, ''))) throw _yamlError(next + 1);
+      const more = strip(_yamlTrim(line));
+      out += (blanks ? '\n'.repeat(blanks) : ' ') + more;
+      blanks = 0; at = ++next;
+      if (more !== _yamlTrim(line)) break;
+    }
+    return new _YamlPlain(out);
+  };
+  const node = min => {
+    if (++depth > 60) throw _yamlError(at + 1);
+    const line = peek();
+    let value = null;
+    if (line && line.indent >= min) {
+      if (/^-([ \t\n]|$)/.test(line.text)) value = sequence(line.indent);
+      else if (keyOf(line.text)) value = mapping(line.indent);
+      else value = scalar(line.text, min);
+    }
+    depth--;
+    return value;
+  };
+  const sequence = indent => {
+    const out = [];
+    for (let line = peek(); line && line.indent === indent && /^-([ \t\n]|$)/.test(line.text); line = peek()) {
+      const rest = line.text.slice(1);
+      if (comment(rest)) { at++; out.push(node(indent + 1)); continue; }
+      const offset = 1 + rest.match(/^[ \t\n]*/)[0].length;
+      lines[at] = ' '.repeat(indent + offset) + line.text.slice(offset);
+      out.push(node(indent + 1));
+    }
+    const after = peek();
+    if (after && after.indent > indent) throw _yamlError(at + 1);
+    return out;
+  };
+  const mapping = indent => {
+    const out = Object.create(null);
+    for (let line = peek(); line && line.indent === indent && !/^-([ \t\n]|$)/.test(line.text); line = peek()) {
+      const found = keyOf(line.text);
+      if (!found || _hasOwn(out, found.key)) throw _yamlError(at + 1);
+      const rest = line.text.slice(found.offset);
+      if (!comment(rest)) { out[found.key] = scalar(rest.replace(/^[ \t\n]+/, ''), indent + 1); continue; }
+      at++;
+      const next = peek();
+      if (next && next.indent === indent && /^-([ \t\n]|$)/.test(next.text)) out[found.key] = sequence(indent);
+      else out[found.key] = next && next.indent > indent ? node(indent + 1) : new _YamlPlain('');
+    }
+    const after = peek();
+    if (after && after.indent > indent) throw _yamlError(at + 1);
+    return out;
+  };
+  const value = node(0);
+  if (peek()) throw _yamlError(at + 1);
+  return value;
+}
+const _YAML_RAW = Symbol('raw');
+// Text of a field that must be text: an unquoted [a|b] keeps its brackets.
+const _yamlField = value => _yamlText(value) ?? (value && typeof value === 'object' && typeof value[_YAML_RAW] === 'string' ? value[_YAML_RAW] : null);
+
+// One entry from the pasted YAML as create payload, or null when a field has the wrong shape.
+// `ignored` collects the names of fields Sentence Manager does not store.
+function _entryFromYaml(item, ignored) {
+  if (!_isRecord(item)) return null;
+  const known = ['trigger', 'sentences', 'language', 'intent', 'intents', 'slots', 'response'];
+  const empty = value => value === undefined || value === null || (value instanceof _YamlPlain && !value.text);
+  let nested = null;
+  if (!empty(item.intents)) {
+    const list = Array.isArray(item.intents) ? item.intents : [item.intents];
+    if (list.length !== 1 || !_isRecord(list[0])) return null;
+    nested = list[0];
+    for (const key of Object.keys(nested)) if (!['intent', 'slots', 'response'].includes(key)) ignored.add(key);
+  }
+  for (const key of Object.keys(item)) if (!known.includes(key)) ignored.add(key);
+  const pick = key => empty(item[key]) ? nested?.[key] : item[key];
+  const text = value => empty(value) ? '' : _yamlField(value);
+  const phrases = [];
+  if (!empty(item.trigger)) phrases.push(item.trigger);
+  if (!empty(item.sentences)) {
+    if (!Array.isArray(item.sentences)) return null;
+    phrases.push(...item.sentences);
+  }
+  const sentences = phrases.map(text);
+  const language = text(item.language), intent = text(pick('intent')), response = text(pick('response'));
+  if (!sentences.length || [...sentences, language, intent, response].includes(null)) return null;
+  const slots = pick('slots');
+  if (!empty(slots) && !_isRecord(slots)) return null;
+  return { language, intent, response, slots: empty(slots) ? {} : _yamlTyped(slots),
+    sentences: item.trigger !== undefined && Array.isArray(item.sentences) ? [...new Set(sentences)] : sentences };
+}
+
+// Compares an entry to import with the saved ones: 'same' (already saved, also when the
+// saved entry has more phrases), 'different' (a phrase is saved with other details) or 'new'.
+// Without a language (exports before 5.4.3) entries of every language count.
+const _sortedJson = value => JSON.stringify(value, (_, item) => _isRecord(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : item);
+function _sameSlots(saved, slots) {
+  const shown = saved.slots || {}, typed = saved.slot_values || shown, keys = Object.keys(slots);
+  // Exports before 5.4.3 hold the shown text of a number or a list.
+  return keys.length === Object.keys(shown).length && keys.every(key => _hasOwn(shown, key) &&
+    (_sortedJson(typed[key]) === _sortedJson(slots[key]) || shown[key] === slots[key]));
+}
+function _compareEntry(entry, stored) {
+  const saved = stored.filter(item => item.intent === entry.intent && (!entry.language || item.language === entry.language) && Array.isArray(item.sentences));
+  if (saved.some(item => entry.sentences.every(phrase => item.sentences.includes(phrase)) &&
+      (item.response || '') === entry.response && _sameSlots(item, entry.slots))) return 'same';
+  return saved.some(item => entry.sentences.some(phrase => item.sentences.includes(phrase))) ? 'different' : 'new';
+}
+
 // The integration rejects templates Assist could not load; show its reason.
 function _sentenceSaveErrorText(error, lang) {
   const pl = lang === 'pl';
@@ -1880,6 +2261,8 @@ const SM_LAYOUT = {
   fullGrid: SM_FULL_GRID, fullCardSize: 6, compactCardSize: 3,
   summary: hass => smSummary(hass),
 };
+// Text in a state colour is mixed with the text colour: on the tinted card it keeps
+// >= 4.5:1 in the light and dark theme (tests/v543-contrast.test.cjs).
 const SM_SMALL_CSS = `:host{display:block;block-size:100%;font-family:var(--ha-font-family-body,var(--paper-font-body1_-_font-family,inherit))}
 [data-sm-small]{block-size:100%}
 .hat-l-line.sm-line{display:flex;align-items:baseline}
@@ -1890,8 +2273,8 @@ const SM_SMALL_CSS = `:host{display:block;block-size:100%;font-family:var(--ha-f
 .hat-l-line .hat-l-secondary.sm-parts::before{content:none}
 .sm-part{flex:0 1 auto;min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hat-l-line .sm-part::before,.sm-part+.sm-part::before{content:"·";padding-inline:.35em}
-.sm-part[data-kind=error]{color:var(--error-color);font-weight:600}
-.sm-v-short{display:none;align-items:center;gap:2px;font-weight:600;color:var(--hat-l-state);--mdc-icon-size:16px}
+.sm-part[data-kind=error]{color:color-mix(in srgb,var(--error-color) 65%,var(--primary-text-color));font-weight:600}
+.sm-v-short{display:none;align-items:center;gap:2px;font-weight:600;color:color-mix(in srgb,var(--hat-l-state) 50%,var(--primary-text-color));--mdc-icon-size:16px}
 .hat-l[data-state=idle] .sm-v-short{color:var(--primary-text-color)}
 .sm-v-short ha-icon{display:none;color:var(--hat-l-state)}
 @container (max-width:140px){.hat-l-line .hat-l-value{display:none}.sm-v-short{display:inline-flex}}
@@ -2156,6 +2539,7 @@ class HASentenceManager extends HTMLElement {
     this._haSentences = null;
     this._haSentencesLoading = false;
     this._haSentencesError = null;
+    this._haImportText = '';
     this._autoDetectRan = false;
     this._testResultHA = null;
     this._testLoading = false;
@@ -2652,14 +3036,20 @@ class HASentenceManager extends HTMLElement {
     if (!view.confirm(question)) return;
     this._smallReloadBusy = true;
     this._renderSmall();
-    let ok = false;
-    try { await hass.callService(SM_DOMAIN, 'reload', {}); ok = true; } catch (_) { ok = false; }
+    let failure = null;
+    // The last argument keeps Home Assistant from adding its own message: this card shows one, with the reason.
+    try { await hass.callService(SM_DOMAIN, 'reload', {}, undefined, false); }
+    catch (error) { failure = error || {}; }
     this._smallReloadBusy = false;
     if (!this.isConnected || !this._isSmall()) return;
     this._renderSmall();
-    this.dispatchEvent(new CustomEvent('hass-notification', { bubbles: true, composed: true, detail: {
-      message: ok ? (pl ? 'Zdania przeładowane.' : 'Sentences reloaded.')
-        : (pl ? 'Nie udało się przeładować zdań.' : 'The sentences could not be reloaded.') } }));
+    let message = pl ? 'Zdania przeładowane.' : 'Sentences reloaded.';
+    if (failure) {
+      const notLoaded = failure.code === 'not_loaded' || failure.translation_key === 'not_loaded';
+      const reason = notLoaded ? _sentenceNotLoadedText(this._lang) : typeof failure.message === 'string' ? failure.message : '';
+      message = `${pl ? 'Nie udało się przeładować zdań.' : 'The sentences could not be reloaded.'}${reason ? ` ${reason}` : ''}`;
+    }
+    this.dispatchEvent(new CustomEvent('hass-notification', { bubbles: true, composed: true, detail: { message } }));
   }
 
   static getStubConfig() {
@@ -2776,12 +3166,13 @@ class HASentenceManager extends HTMLElement {
   }
 
   _groupHaSentences(items) {
-    const grouped = { language: null, languages: [], intents: Object.create(null), lists: Object.create(null) };
+    const grouped = { language: null, languages: [], intents: Object.create(null), lists: Object.create(null), entries: [] };
     const languages = new Set();
     for (const item of items) {
       const intent = item.intent || (this._lang === 'pl' ? 'Brak danych' : 'No data');
       (grouped.intents[intent] ||= []).push(...(item.sentences || []));
       if (typeof item.language === 'string' && item.language) languages.add(item.language);
+      grouped.entries.push({ language: item.language || '', intent: item.intent, sentences: item.sentences || [], slots: item.slot_values || item.slots || {}, response: item.response || '' });
     }
     // Label only the languages actually listed, not the configured one.
     grouped.languages = [...languages].sort();
@@ -2836,6 +3227,7 @@ class HASentenceManager extends HTMLElement {
       intent: item.intent,
       trigger: (item.sentences && item.sentences[0]) || '',
       slots: item.slots || {},
+      _slotValues: item.slot_values || null,
       response: item.response || '',
       _allSentences: Array.isArray(item.sentences) ? item.sentences.slice() : [],
     }));
@@ -2899,68 +3291,31 @@ class HASentenceManager extends HTMLElement {
     this._renderPreservingDrafts();
   }
 
-  // Parse custom_sentences YAML into structured data
+  // Read a pasted Home Assistant custom_sentences file. `intents` and `lists` are
+  // for display; `entries` keeps each entry whole for the import.
   _parseCustomSentencesYaml(yaml) {
-    const result = { language: null, intents: {}, lists: {} };
-    const lines = yaml.split('\n');
-    let section = null; // 'intents' or 'lists'
-    let currentIntent = null;
-    let currentList = null;
-    let inSentences = false;
-    let inValues = false;
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith('#')) continue;
-      // Top-level keys
-      if (line.match(/^language:/)) {
-        result.language = trimmed.replace('language:', '').replace(/['"]/g, '').trim();
-        continue;
-      }
-      if (line.match(/^intents:/)) { section = 'intents'; continue; }
-      if (line.match(/^lists:/)) { section = 'lists'; inSentences = false; continue; }
-      if (section === 'intents') {
-        // Intent name (2-space indent, no dash)
-        const intentMatch = line.match(/^  (\w+):$/);
-        if (intentMatch) {
-          currentIntent = intentMatch[1];
-          result.intents[currentIntent] = [];
-          inSentences = false;
-          continue;
-        }
-        if (trimmed === '- sentences:' || trimmed === 'sentences:') {
-          inSentences = true;
-          continue;
-        }
-        if (trimmed === 'data:') continue;
-        if (inSentences && trimmed.startsWith('- "') && currentIntent) {
-          const sentence = trimmed.replace(/^- /, '').replace(/^"/, '').replace(/"$/, '');
-          result.intents[currentIntent].push(sentence);
-        }
-      }
-      if (section === 'lists') {
-        const listMatch = line.match(/^  (\w+):$/);
-        if (listMatch) {
-          currentList = listMatch[1];
-          result.lists[currentList] = [];
-          inValues = false;
-          continue;
-        }
-        if (trimmed === 'values:') { inValues = true; continue; }
-        if (inValues && currentList) {
-          const inMatch = trimmed.match(/^- in: "(.+)"$/);
-          const simpleMatch = trimmed.match(/^- "(.+)"$/);
-          const outMatch = trimmed.match(/^out: "(.+)"$/);
-          if (inMatch) {
-            result.lists[currentList].push({ in: inMatch[1], out: null });
-          } else if (simpleMatch) {
-            result.lists[currentList].push({ value: simpleMatch[1] });
-          } else if (outMatch && result.lists[currentList].length > 0) {
-            const last = result.lists[currentList][result.lists[currentList].length - 1];
-            if (last && last.out === null) last.out = outMatch[1];
-          }
-        }
+    const doc = _parseYaml(yaml);
+    const result = { language: null, intents: Object.create(null), lists: Object.create(null), entries: [], ignored: [] };
+    if (!_isRecord(doc)) return result;
+    result.language = _yamlField(doc.language) || null;
+    const ignored = new Set();
+    for (const [intent, block] of Object.entries(_isRecord(doc.intents) ? doc.intents : {})) {
+      const data = _isRecord(block) && Array.isArray(block.data) ? block.data : [];
+      result.intents[intent] = [];
+      for (const item of data) {
+        const entry = _isRecord(item) ? _entryFromYaml({ ...item, intent, language: doc.language }, ignored) : null;
+        if (entry) result.intents[intent].push(...entry.sentences);
+        // An entry that cannot be read is counted, never dropped without a word.
+        result.entries.push(entry);
       }
     }
+    for (const [name, list] of Object.entries(_isRecord(doc.lists) ? doc.lists : {})) {
+      const text = value => value === undefined ? null : _yamlField(value);
+      result.lists[name] = (_isRecord(list) && Array.isArray(list.values) ? list.values : []).map(value =>
+        _isRecord(value) && _hasOwn(value, 'in') ? { in: text(value.in) ?? '', out: text(value.out) } : { value: text(value) ?? '' });
+    }
+    for (const key of Object.keys(doc)) if (key !== 'language' && key !== 'intents') ignored.add(key);
+    result.ignored = [...ignored];
     return result;
   }
 
@@ -3063,21 +3418,26 @@ class HASentenceManager extends HTMLElement {
     return results;
   }
 
+  // Every field of every entry; _entryFromYaml reads it back unchanged.
   exportAsYaml() {
     if (this._sentenceAccessPending) return 'custom_sentences:\n';
     let yaml = 'custom_sentences:\n';
     this.sentences.forEach(sentence => {
-      yaml += `  - trigger: ${JSON.stringify(sentence.trigger)}\n`;
+      const phrases = sentence._allSentences?.length ? sentence._allSentences : [sentence.trigger];
+      yaml += phrases.length === 1 ? `  - trigger: ${_yamlQuote(phrases[0])}\n`
+        : `  - sentences:\n${phrases.map(phrase => `      - ${_yamlQuote(phrase)}\n`).join('')}`;
+      if (sentence.language) yaml += `    language: ${_yamlQuote(sentence.language)}\n`;
       yaml += `    intents:\n`;
-      yaml += `      - intent: ${sentence.intent}\n`;
-      if (Object.keys(sentence.slots).length > 0) {
+      yaml += `      - intent: ${_yamlQuote(sentence.intent)}\n`;
+      const slots = Object.entries(sentence._slotValues || sentence.slots || {});
+      if (slots.length > 0) {
         yaml += `        slots:\n`;
-        Object.entries(sentence.slots).forEach(([name, type]) => {
-          yaml += `          ${name}: ${JSON.stringify(type)}\n`;
+        slots.forEach(([name, value]) => {
+          yaml += `          ${_yamlQuote(name)}: ${_yamlQuote(value)}\n`;
         });
       }
       if (sentence.response) {
-        yaml += `    response: ${JSON.stringify(sentence.response)}\n`;
+        yaml += `    response: ${_yamlQuote(sentence.response)}\n`;
       }
     });
     return yaml;
@@ -3113,7 +3473,7 @@ class HASentenceManager extends HTMLElement {
     const record = value => !!value && typeof value === 'object' && !Array.isArray(value);
     const count = value => Number.isSafeInteger(value) && value >= 0;
     const states = ['success', 'partial', 'unconfirmed', 'error'];
-    const reasons = ['invalid_payload', 'conflict', 'create_failed', 'unauthorized', 'unconfirmed'];
+    const reasons = ['invalid_payload', 'conflict', 'create_failed', 'unauthorized', 'not_loaded', 'list_unavailable', 'unconfirmed'];
     let imported = { available: false }, assist = { available: false };
     const input = this._importResult;
     if (this._canManageSentences() && record(input) && input.epoch === this._dataEpoch &&
@@ -3127,11 +3487,14 @@ class HASentenceManager extends HTMLElement {
       });
       if (validRows && (input.total > 0 || input.parseFailed === true || (input.unrecognized === true && input.status === 'no_data' && input.created === 0 && input.failed.length === 0))) {
         const failed = input.failed.map(row => ({ row: row.row, reason: reasons.includes(row.code) ? row.code : 'unconfirmed' }));
+        const skipped = Array.isArray(input.skipped) ? input.skipped : [];
         const flags = input.parseFailed === true || input.listUnavailable === true || input.reloadFailed === true;
-        const inconsistentSuccess = input.status === 'success' && (flags || failed.length || input.created !== input.total || input.listUnavailable === undefined || input.reloadFailed === undefined);
+        const inconsistentSuccess = input.status === 'success' && (flags || failed.length || input.created + skipped.length !== input.total || input.listUnavailable === undefined || input.reloadFailed === undefined);
         imported = {
           available: true, status: inconsistentSuccess ? 'unconfirmed' : input.status,
-          attempted: input.total, created: input.created, failed,
+          attempted: input.total, created: input.created,
+          skipped_same: skipped.filter(item => item?.reason === 'same').length,
+          skipped_different: skipped.filter(item => item?.reason === 'different').length, failed,
           parse_failed: input.parseFailed === true, parse_status: input.unrecognized === true ? 'no_data' : input.parseFailed === true ? 'error' : 'success',
           list_read_status: input.listUnavailable === undefined ? 'not_checked' : input.listUnavailable ? 'unconfirmed' : 'success',
           reload_status: input.reloadFailed === undefined ? 'not_checked' : input.reloadFailed ? 'unconfirmed' : 'success',
@@ -3292,7 +3655,7 @@ class HASentenceManager extends HTMLElement {
       root: this.shadowRoot, getLanguage: () => this._lang, createUiV3,
       getContext: () => this._getSentenceReportContext(), formats: ['json'], defaultFormat: 'json', defaultFilename: filename,
       policy: { id: 'sentence-operation-results-v2',
-        allowlistedFields: ['schema_version', 'report_type', 'coverage', 'status', 'limitations', 'import.available', 'import.status', 'import.attempted', 'import.created', 'import.failed.row', 'import.failed.reason', 'import.parse_failed', 'import.parse_status', 'import.list_read_status', 'import.reload_status', 'import.list_unavailable', 'import.reload_failed', 'assist.available', 'assist.status', 'assist.match_source'],
+        allowlistedFields: ['schema_version', 'report_type', 'coverage', 'status', 'limitations', 'import.available', 'import.status', 'import.attempted', 'import.created', 'import.skipped_same', 'import.skipped_different', 'import.failed.row', 'import.failed.reason', 'import.parse_failed', 'import.parse_status', 'import.list_read_status', 'import.reload_status', 'import.list_unavailable', 'import.reload_failed', 'assist.available', 'assist.status', 'assist.match_source'],
         neverInclude: ['tokens', 'users', 'addresses', 'raw_config'] },
       buildPayload: args => this._buildSentenceReportPayload(args),
       performDownload: async args => {
@@ -3385,69 +3748,43 @@ class HASentenceManager extends HTMLElement {
     this._reportSnapshot = null; this._reportContext = null; this._reportObserved = null;
   }
 
+  _yamlErrorText(error) {
+    const line = Number.isSafeInteger(error?.yamlLine) ? error.yamlLine : null;
+    return this._lang === 'pl'
+      ? `Nie udało się odczytać YAML${line ? `. Sprawdź linię ${line}` : ''}. Nic nie zapisano.`
+      : `The YAML could not be read${line ? `. Check line ${line}` : ''}. Nothing was saved.`;
+  }
+
   async importFromYaml(yamlText) {
     if (!this._canManageSentences()) { this.showNotification(this._sentenceAdminMessage(), 'info'); return; }
     if (this._importBusy) return;
     const epoch = this._dataEpoch;
-    const reportEpoch = this._reportSourceEpoch;
     this._importDraft = yamlText;
+    const language = this._currentLanguage || this._hass?.config?.language || 'en';
+    const ignored = new Set();
+    let list;
     try {
-      const lines = yamlText.split('\n');
-      const imported = [];
-      let currentSentence = null;
-      let slotIndent = null;
-      // The card's export format uses JSON-compatible double-quoted YAML
-      // scalars. Preserve quotes, escapes and colons rather than stripping them.
-      const readScalar = value => {
-        const text = value.trim();
-        if (text.startsWith('"')) return JSON.parse(text);
-        if (text.startsWith("'")) {
-          if (!text.endsWith("'")) throw new Error('Invalid quoted scalar');
-          return text.slice(1, -1).replace(/''/g, "'");
-        }
-        return text;
-      };
-
-      lines.forEach(line => {
-        const trimmed = line.trim();
-        const indent = line.length - line.trimStart().length;
-        if (trimmed.startsWith('- trigger:')) {
-          if (currentSentence) imported.push(currentSentence);
-          const trigger = readScalar(trimmed.slice('- trigger:'.length));
-          currentSentence = { trigger, intent: '', slots: Object.create(null), response: '' };
-          slotIndent = null;
-        } else if (/^(?:-\s+)?intent:/.test(trimmed) && currentSentence) {
-          currentSentence.intent = readScalar(trimmed.replace(/^(?:-\s+)?intent:/, ''));
-          slotIndent = null;
-        } else if (trimmed.startsWith('response:') && currentSentence) {
-          currentSentence.response = readScalar(trimmed.slice('response:'.length));
-          slotIndent = null;
-        } else if (trimmed === 'slots:' && currentSentence) {
-          slotIndent = indent;
-        } else if (slotIndent !== null && indent > slotIndent && /^\w+:/.test(trimmed)) {
-          const colon = trimmed.indexOf(':');
-          currentSentence.slots[trimmed.slice(0, colon)] = readScalar(trimmed.slice(colon + 1));
-        }
-      });
-
-      if (currentSentence && currentSentence.trigger) imported.push(currentSentence);
-      if (imported.length === 0) {
-        this._importResult = { epoch, language: this._currentLanguage || this._hass?.config?.language || 'en', status: 'no_data', total: 0, created: 0, failed: [], unrecognized: true };
-        this.render();
-        this.showNotification(this._lang === 'pl' ? 'Brak rozpoznanych zdań w YAML' : 'No sentences recognized in YAML', 'info');
-        return;
-      }
-      const language = this._currentLanguage || this._hass?.config?.language || 'en';
-      const rows = imported.map((item, index) => ({ row: index + 1, payload: { language, intent: item.intent || 'CustomIntent', sentences: [item.trigger], slots: item.slots || {}, response: item.response || '' } }));
-      this._importResult = { epoch, language, status: 'not_checked', total: rows.length, created: 0, failed: [] };
-      await this._runSentenceImport(rows);
-
+      const doc = _parseYaml(yamlText);
+      list = Array.isArray(doc) ? doc : _isRecord(doc) && Array.isArray(doc.custom_sentences) ? doc.custom_sentences : [];
     } catch (error) {
-      if (this._disconnectPending || epoch !== this._dataEpoch || reportEpoch !== this._reportSourceEpoch) return;
-      this._importResult = { epoch, status: 'error', total: 0, created: 0, failed: [], parseFailed: true };
+      this._importResult = { epoch, status: 'error', total: 0, created: 0, failed: [], parseFailed: true, yamlLine: error?.yamlLine };
       this.render();
-      this.showNotification(this._lang === 'pl' ? 'Błąd importu YAML' : 'Error importing YAML', 'error');
+      this.showNotification(this._yamlErrorText(error), 'error');
+      return;
     }
+    if (list.length === 0) {
+      this._importResult = { epoch, language, status: 'no_data', total: 0, created: 0, failed: [], unrecognized: true };
+      this.render();
+      this.showNotification(this._lang === 'pl' ? 'Brak rozpoznanych zdań w YAML' : 'No sentences recognized in YAML', 'info');
+      return;
+    }
+    const rows = list.map((item, index) => {
+      const entry = _entryFromYaml(item, ignored);
+      return { row: index + 1, entry: entry && { ...entry, intent: entry.intent || 'CustomIntent' } };
+    });
+    this._importResult = { epoch, language, status: 'not_checked', total: rows.length, created: 0, failed: [],
+      skipped: [], saved: [], ignored: [...ignored] };
+    await this._runSentenceImport(rows);
   }
 
   _importFailureReason(code) {
@@ -3457,11 +3794,14 @@ class HASentenceManager extends HTMLElement {
       create_failed: ['The server could not save the sentence', 'Serwer nie mógł zapisać zdania'],
       unauthorized: ['Administrator access is required', 'Wymagane są uprawnienia administratora'],
       not_loaded: [_sentenceNotLoadedText('en'), _sentenceNotLoadedText('pl')],
+      list_unavailable: ['Not saved: the saved sentences could not be read, so a duplicate could not be ruled out. Try again.', 'Nie zapisano: nie udało się odczytać zapisanych zdań, więc nie można było wykluczyć duplikatu. Spróbuj ponownie.'],
     };
     return (reasons[code] || ['Save could not be confirmed. Review the stored list before retrying.', 'Nie potwierdzono zapisu. Sprawdź zapisaną listę przed ponowieniem.'])[this._lang === 'pl' ? 1 : 0];
   }
 
-  async _runSentenceImport(rows, reconcile = false) {
+  // Import only adds entries. An entry that is already saved is skipped; an entry
+  // whose phrase is saved with other details is left as the user has it, and named.
+  async _runSentenceImport(rows) {
     const result = this._importResult;
     const reportEpoch = this._reportSourceEpoch;
     const current = () => {
@@ -3472,45 +3812,58 @@ class HASentenceManager extends HTMLElement {
     this._importBusy = true;
     result.failed = [];
     this.render();
+    const payloadOf = entry => ({ ...entry, language: entry.language || result.language });
+    const exact = (item, payload) => item.language === payload.language && item.intent === payload.intent && Array.isArray(item.sentences) &&
+      item.sentences.length === payload.sentences.length && _compareEntry(payload, [item]) === 'same';
+    const saved = row => {
+      result.created++;
+      result.saved.push({ row: row.row, entry: payloadOf(row.entry), assumedLanguage: !row.entry.language });
+    };
     try {
-      if (reconcile) {
-        let stored;
-        try { stored = await this._apiList(result.language); }
-        catch (e) { stored = null; }
-        if (!current()) return;
-        if (!Array.isArray(stored)) {
-          result.failed = rows;
-          result.listUnavailable = true;
-          result.status = result.created ? 'partial' : 'error';
-          return;
-        }
-        rows = rows.filter(row => {
-          const p = row.payload;
-          const sameSlots = value => JSON.stringify(Object.entries(value || {}).sort()) === JSON.stringify(Object.entries(p.slots).sort());
-          const saved = stored.some(item => item.language === p.language && item.intent === p.intent && Array.isArray(item.sentences) && item.sentences.includes(p.sentences[0]) && (item.response || '') === p.response && sameSlots(item.slots));
-          if (saved) result.created++;
-          return !saved;
-        });
+      let stored = null;
+      let code = 'list_unavailable';
+      try { stored = await this._apiList(null); }
+      catch (e) { if (e?.code === 'not_loaded' || e?.code === 'unauthorized') code = e.code; }
+      if (!current()) return;
+      if (!Array.isArray(stored)) {
+        result.failed = rows.map(row => ({ ...row, code }));
+        result.listUnavailable = true;
+        result.status = result.created ? 'partial' : 'error';
+        return;
       }
+      // Entries of this import are not the user's own changes: only an exact copy counts.
+      const own = [...result.saved.map(item => item.entry), ...rows.filter(row => row.uncertain).map(row => payloadOf(row.entry))];
+      const before = stored.filter(item => !own.some(payload => exact(item, payload)));
       for (const row of rows) {
         if (!current()) return;
+        if (!row.entry) { result.failed.push({ ...row, code: 'invalid_payload' }); continue; }
+        const payload = payloadOf(row.entry);
+        // The reply to an earlier attempt was lost, but the entry is saved.
+        if (row.uncertain && stored.some(item => exact(item, payload))) { saved(row); continue; }
+        const match = result.saved.some(item => exact(item.entry, payload)) ? 'same' : _compareEntry(row.entry, before);
+        if (match !== 'new') { result.skipped.push({ row: row.row, reason: match, phrase: row.entry.sentences[0] }); continue; }
         try {
-          await this._apiCreate(row.payload);
+          await this._apiCreate(payload);
           if (!current()) return;
-          result.created++;
+          saved(row);
         } catch (e) {
           if (!current()) return;
-          result.failed.push({ ...row, code: typeof e?.code === 'string' ? e.code : 'unconfirmed' });
+          result.failed.push({ ...row, uncertain: true, code: typeof e?.code === 'string' ? e.code : 'unconfirmed',
+            // The sentence itself was refused: say which one, like Save in the editor does.
+            refused: ['blank_sentence', 'invalid_sentence_template'].includes(e?.translation_key)
+              ? { translation_key: e.translation_key, translation_placeholders: e.translation_placeholders } : null });
         }
       }
       if (!current()) return;
       await this._reloadFromApi({ preserveDrafts: true, refreshGroup: true });
       if (!current()) return;
       result.listUnavailable = !!this._apiError;
-      const reloaded = await this._apiReload();
+      // Nothing new was saved, so Assist has nothing to reload.
+      const reloaded = result.created ? await this._apiReload() : true;
       if (!current()) return;
       result.reloadFailed = reloaded === false;
-      result.status = result.failed.length || result.reloadFailed || result.listUnavailable ? (result.created ? 'partial' : 'error') : 'success';
+      result.status = result.failed.length || result.reloadFailed || result.listUnavailable ? (result.created ? 'partial' : 'error')
+        : result.skipped.some(item => item.reason === 'different') ? 'partial' : 'success';
     } finally {
       if (current()) {
         this._importBusy = false;
@@ -3521,21 +3874,42 @@ class HASentenceManager extends HTMLElement {
 
   async retryImportFailed() {
     const result = this._importResult;
-    const reportEpoch = this._reportSourceEpoch;
     if (!result || result.epoch !== this._dataEpoch || !this._canManageSentences() || this._importBusy || !result.failed.length) return;
     // One busy interval owns reconciliation, creates and final read/reload.
-    await this._runSentenceImport(result.failed, true);
+    await this._runSentenceImport(result.failed);
   }
 
   _renderImportResult() {
     const result = this._importResult;
     if (!result) return '';
     const pl = this._lang === 'pl';
-    const count = result.unrecognized ? (pl ? 'Brak rozpoznanych zdań w YAML' : 'No sentences recognized in YAML') : (pl ? `Zapisano ${result.created} z ${result.total} zdań` : `Saved ${result.created} of ${result.total} sentences`);
-    const rows = result.failed.map(row => `<li>${pl ? 'Wiersz' : 'Row'} ${row.row}: ${_esc(this._importFailureReason(row.code))}</li>`).join('');
-    const reload = result.reloadFailed || result.listUnavailable ? `<p>${pl ? 'Zapis i przeładowanie to osobne wyniki. Odśwież listę i przeładuj zdania.' : 'Saving and reloading are separate outcomes. Refresh the list and reload sentences.'}</p>` : '';
-    const parse = result.parseFailed ? `<p>${pl ? 'Nie rozpoznano poprawnego YAML.' : 'No valid YAML was recognized.'}</p>` : '';
-    return `<div role="status">${createUiV3({ language: this._lang }).statusHtml(this._importBusy ? 'not_checked' : result.status)}<p>${count}</p>${parse}${rows ? `<ul>${rows}</ul>` : ''}${reload}${rows ? `<button type="button" class="btn btn-secondary" id="retry-import-failed-btn" ${this._importBusy ? 'disabled' : ''}>${pl ? 'Ponów tylko niezapisane' : 'Retry failed rows only'}</button>` : ''}</div>`;
+    const skipped = result.skipped || [], added = result.saved || [];
+    const same = skipped.filter(item => item.reason === 'same').length;
+    const different = skipped.filter(item => item.reason === 'different');
+    const phrase = text => `${pl ? '„' : '“'}${_esc(String(text).length > 80 ? `${String(text).slice(0, 79)}…` : text)}”`;
+    const label = item => `${pl ? 'Wpis' : 'Entry'} ${item.row}`;
+    const list = items => items.length ? `<ul>${items.map(item => `<li>${item}</li>`).join('')}</ul>` : '';
+    const lines = [];
+    let notSaved = '';
+    if (result.unrecognized) lines.push(pl ? 'Brak rozpoznanych zdań w YAML' : 'No sentences recognized in YAML');
+    else if (result.parseFailed) lines.push(_esc(this._yamlErrorText(result)));
+    else {
+      lines.push(pl ? `Zapisano ${result.created} z ${result.total} wpisów.` : `Saved ${result.created} of ${result.total} entries.`);
+      if (same) lines.push(pl ? `Pominięto ${same}, bo są już zapisane.` : `Skipped ${same}: already saved.`);
+      if (different.length) lines.push(pl
+        ? `Pominięto ${different.length}, bo zapisany wpis ma tę samą frazę, ale inne frazy, zmienne lub odpowiedź. Zapisany wpis został bez zmian. Możesz go zmienić w Edytorze.`
+        : `Skipped ${different.length}: a saved entry has the same phrase but other phrases, slots or response. The saved entry was not changed. You can change it in the Editor.`);
+      if (result.failed.length) notSaved = pl ? `Nie zapisano ${result.failed.length}:` : `Not saved ${result.failed.length}:`;
+    }
+    const failed = list(result.failed.map(row => `${label(row)}${row.entry ? ` ${phrase(row.entry.sentences[0])}` : ''}: ${_esc(row.refused ? _sentenceSaveErrorText(row.refused, this._lang) : this._importFailureReason(row.code))}`));
+    const keptList = list(different.map(item => `${label(item)} ${phrase(item.phrase)}: ${pl ? 'zostawiono zapisany wpis' : 'kept the saved entry'}`));
+    const done = result.failed.length && added.length ? `<p>${pl ? 'Zapisane w tym imporcie:' : 'Saved in this import:'}</p>${list(added.map(item => `${label(item)} ${phrase(item.entry.sentences[0])}`))}` : '';
+    const notes = [];
+    if (added.some(item => item.assumedLanguage)) notes.push(pl ? `Wpisy bez podanego języka zapisano w języku: ${_esc(result.language)}.` : `Entries without a language were saved as: ${_esc(result.language)}.`);
+    if (result.ignored?.length) notes.push(pl ? `Tych pól Sentence Manager nie zapisuje: ${_esc(result.ignored.join(', '))}.` : `Sentence Manager does not save these fields: ${_esc(result.ignored.join(', '))}.`);
+    if (result.reloadFailed || result.listUnavailable) notes.push(pl ? 'Zapis i przeładowanie to osobne wyniki. Odśwież listę i przeładuj zdania.' : 'Saving and reloading are separate outcomes. Refresh the list and reload sentences.');
+    const paragraphs = items => items.map(item => `<p>${item}</p>`).join('');
+    return `<div role="status" class="sm-import-result" style="margin-top:12px">${createUiV3({ language: this._lang }).statusHtml(this._importBusy ? 'not_checked' : result.status)}${paragraphs(lines)}${keptList}${notSaved ? `<p>${notSaved}</p>` : ''}${failed}${done}${paragraphs(notes)}${result.failed.length ? `<button type="button" class="btn btn-secondary" id="retry-import-failed-btn" ${this._importBusy ? 'disabled' : ''}>${pl ? 'Ponów tylko niezapisane' : 'Retry failed rows only'}</button>` : ''}</div>`;
   }
 
   showNotification(message, type = 'info') {
@@ -3711,7 +4085,7 @@ class HASentenceManager extends HTMLElement {
     // Everything needed to save the entry again exactly as it was.
     const restore = { language: sentence.language, intent: sentence.intent,
       sentences: (sentence._allSentences && sentence._allSentences.length ? sentence._allSentences : [sentence.trigger]).slice(),
-      slots: { ...(sentence.slots || {}) }, response: sentence.response || '' };
+      slots: { ...(sentence._slotValues || sentence.slots || {}) }, response: sentence.response || '' };
     try {
       const res = await this._apiDelete(sentence.id, sentence.revision);
       if (res && res.ok === false) {
@@ -4096,6 +4470,7 @@ class HASentenceManager extends HTMLElement {
           ${this._canManageSentences() ? `<button class="btn btn-primary" id="import-ha-btn">📥 ${this._lang === 'pl' ? 'Importuj do edytora' : 'Import to editor'}</button>` : this._sentenceReadOnlyNotice()}
           <button class="btn btn-secondary" id="reload-ha-btn">🔄 ${this._lang === 'pl' ? 'Odśwież' : 'Refresh'}</button>
         </div>
+        ${this._haImportText ? `<p role="status" id="ha-import-status">${_esc(this._haImportText)}</p>` : ''}
       `;
     } else if (this._haSentencesError) {
       contentHtml = `<div style="margin:8px 0;padding:10px 14px;background:var(--bento-error-light);color:var(--bento-error);border:1px solid var(--bento-error-border);border-radius:var(--bento-radius-sm);font-size:13px;">⚠️ ${this._escapeHtml(this._haSentencesError)}</div>`;
@@ -4184,62 +4559,79 @@ class HASentenceManager extends HTMLElement {
     return _esc(str);
   }
 
-  // Import HA's existing custom-sentence definitions into the integration store
+  // Save the entries shown on this tab that are not saved yet. Each entry stays one
+  // entry, in its own language; saved entries are never changed.
   async _importHaSentencesToEditor() {
     if (!this._canManageSentences()) { this.showNotification(this._sentenceAdminMessage(), 'info'); return; }
+    const source = this._haSentences;
+    if (!source || !source.intents || this._haImportBusy) return;
+    this._haImportBusy = true;
+    try { await this._importHaEntries(source); }
+    finally { this._haImportBusy = false; }
+  }
+
+  async _importHaEntries(source) {
     const epoch = this._dataEpoch;
-    if (!this._haSentences || !this._haSentences.intents) return;
-    const language = (this._currentLanguage || this._hass?.config?.language || 'en');
-    const toCreate = [];
-    for (const [intentName, sentences] of Object.entries(this._haSentences.intents)) {
-      for (const sentence of sentences) {
-        const exists = this.sentences.some(s => s.trigger === sentence && s.intent === intentName);
-        if (!exists) {
-          const slotNames = (sentence.match(/\{([^}]+)\}/g) || []).map(s => s.slice(1, -1));
-          const slots = {};
-          slotNames.forEach(name => { slots[name] = 'string'; });
-          toCreate.push({ trigger: sentence, intent: intentName, slots, response: '' });
-        }
-      }
-    }
-    if (toCreate.length === 0) {
-      this.showNotification(this._lang === 'pl' ? 'Wszystkie zdania już istnieją w edytorze' : 'All sentences already exist in editor', 'info');
-      this.render();
+    const pl = this._lang === 'pl';
+    const stale = () => this._disconnectPending || epoch !== this._dataEpoch;
+    const finish = (message, type) => {
+      this._haImportText = message;
+      this._renderPreservingDrafts();
+      this.showNotification(message, type);
+    };
+    const entries = source.entries || Object.entries(source.intents).flatMap(([intent, sentences]) =>
+      sentences.map(sentence => ({ language: '', intent, sentences: [sentence], slots: {}, response: '' })));
+    const fallback = this._currentLanguage || this._hass?.config?.language || 'en';
+    let stored;
+    try {
+      stored = await this._apiList(null);
+      if (!Array.isArray(stored)) throw new Error('list');
+    } catch (e) {
+      if (stale()) return;
+      finish(`${pl ? 'Zaimportowano 0 zdań z HA. Nie zapisano żadnego zdania.' : 'Imported 0 sentences from HA. No sentences were saved.'} ${this._importFailureReason(e?.code === 'not_loaded' ? 'not_loaded' : 'list_unavailable')}`, 'error');
       return;
     }
-    let created = 0;
-    let notLoaded = false;
-    for (const item of toCreate) {
-      if (this._disconnectPending || epoch !== this._dataEpoch) return;
+    let created = 0, same = 0, different = 0, failed = 0, notLoaded = false;
+    const saved = [];
+    for (const entry of entries) {
+      if (stale()) return;
+      if (!entry) { failed++; continue; }
+      const payload = { ...entry, language: entry.language || fallback };
+      const match = _compareEntry(payload, saved) === 'same' ? 'same' : _compareEntry(entry, stored);
+      if (match === 'same') { same++; continue; }
+      if (match === 'different') { different++; continue; }
       try {
-        await this._apiCreate({
-          language,
-          intent: item.intent,
-          sentences: [item.trigger],
-          slots: item.slots,
-          response: item.response || '',
-        });
-        created++;
+        await this._apiCreate(payload);
+        saved.push(payload);
+        created += payload.sentences.length;
       } catch (e) {
-        if (this._disconnectPending || epoch !== this._dataEpoch) return;
-        console.warn('[ha-sentence-manager] HA-import row failed', e, item);
+        if (stale()) return;
+        console.warn('[ha-sentence-manager] HA-import row failed', e);
+        failed++;
         if (e?.code === 'not_loaded') notLoaded = true;
       }
     }
-    if (this._disconnectPending || epoch !== this._dataEpoch) return;
+    if (stale()) return;
+    if (!saved.length && !failed && !different) {
+      finish(pl ? 'Wszystkie zdania są już w edytorze. Nic nie dodano.' : 'All sentences are already in the editor. Nothing was added.', 'info');
+      return;
+    }
     await this._reloadFromApi({ preserveDrafts: true, refreshGroup: true });
-    if (this._disconnectPending || epoch !== this._dataEpoch) return;
+    if (stale()) return;
     const reloaded = created > 0 ? await this._apiReload() : false;
-    if (this._disconnectPending || epoch !== this._dataEpoch) return;
-    const partial = created < toCreate.length;
-    const count = this._lang === 'pl' ? `Zaimportowano ${created} zdań z HA` : `Imported ${created} sentences from HA`;
-    const result = created === 0
-      ? (this._lang === 'pl' ? 'Nie zapisano żadnego zdania.' : 'No sentences were saved.')
+    if (stale()) return;
+    const parts = [pl ? `Zaimportowano ${_countLabel(created, 'pl', [], ['zdanie', 'zdania', 'zdań'])} z HA.` : `Imported ${created} sentences from HA.`];
+    parts.push(created === 0
+      ? (pl ? 'Nie zapisano żadnego zdania.' : 'No sentences were saved.')
       : (reloaded
-        ? (this._lang === 'pl' ? 'Żądanie przeładowania HA zakończone.' : 'HA reload request completed.')
-        : (this._lang === 'pl' ? 'Nie potwierdzono przeładowania HA.' : 'HA reload was not confirmed.'));
-    const failed = notLoaded ? ` ${_sentenceNotLoadedText(this._lang)}` : partial ? (this._lang === 'pl' ? ' Nie wszystkie zdania zapisano.' : ' Not all sentences were saved.') : '';
-    this.showNotification(`${count}. ${result}${failed}`, created > 0 && reloaded && !partial ? 'success' : 'error');
+        ? (pl ? 'Żądanie przeładowania HA zakończone.' : 'HA reload request completed.')
+        : (pl ? 'Nie potwierdzono przeładowania HA.' : 'HA reload was not confirmed.')));
+    if (same) parts.push(pl ? `Wpisy już zapisane, pominięte: ${same}.` : `Entries already saved and skipped: ${same}.`);
+    if (different) parts.push(pl ? `Wpisy pominięte, bo zapisany wpis ma tę samą frazę i inne szczegóły (został bez zmian): ${different}.` : `Entries skipped because a saved entry has the same phrase with other details (it was not changed): ${different}.`);
+    if (notLoaded) parts.push(_sentenceNotLoadedText(this._lang));
+    if (failed) parts.push(pl ? `Nie wszystkie zdania zapisano. Wpisy z błędem: ${failed}.` : `Not all sentences were saved. Entries with an error: ${failed}.`);
+    if (source.ignored?.length) parts.push(pl ? `Tych części pliku Sentence Manager nie zapisuje: ${source.ignored.join(', ')}.` : `Sentence Manager does not save these parts of the file: ${source.ignored.join(', ')}.`);
+    finish(parts.join(' '), failed || (created > 0 && !reloaded) || created === 0 && !different ? 'error' : different ? 'info' : 'success');
   }
 
   // v5: the v4 "auto-detect" path fired real `conversation/process`
@@ -4494,13 +4886,14 @@ class HASentenceManager extends HTMLElement {
 
           <div class="export-container" data-sentence-private ${this._sentenceAccessPending ? 'hidden inert' : ''}>
             <h3>${this._lang === 'pl' ? 'Eksport do YAML' : 'Export as YAML'}</h3>
-            <p>${this._lang === 'pl' ? 'Lokalny YAML do ponownego importu zawiera pełną treść zdań. Kopiowanie do schowka zachowuje konfigurację.' : 'Local YAML for re-import contains the complete sentence content. Copying to the clipboard preserves configuration.'}</p>
+            <p>${this._lang === 'pl' ? 'Skopiuj ten YAML, żeby później zaimportować te same wpisy. Zawiera język, wszystkie frazy, intent, zmienne i odpowiedź każdego wpisu.' : 'Copy this YAML to import the same entries later. It contains the language, all phrases, intent, slots and response of every entry.'}</p>
             <textarea id="yaml-output" class="yaml-editor" readonly>${_esc(this.exportAsYaml())}</textarea>
             <button class="btn btn-primary" id="copy-yaml-btn">${this._lang === 'pl' ? 'Kopiuj do schowka' : 'Copy to Clipboard'}</button>
           </div>
 
           ${this._canManageSentences() ? `<div class="import-container">
             <h3>${this._lang === 'pl' ? 'Import z YAML' : 'Import from YAML'}</h3>
+            <p>${this._lang === 'pl' ? 'Import tylko dodaje nowe wpisy. Wpisy, które są już zapisane, pomija. Jeśli zapisany wpis ma tę samą frazę, ale inne szczegóły, zostaje bez zmian, a wynik go wymieni.' : 'Import only adds new entries. Entries that are already saved are skipped. If a saved entry has the same phrase but other details, it stays as it is and the result names it.'}</p>
             <textarea id="yaml-input" class="yaml-editor" placeholder="${this._lang === 'pl' ? 'Wklej YAML tutaj...' : 'Paste YAML here...'}">${_esc(this._importDraft || '')}</textarea>
             <button class="btn btn-primary" id="import-yaml-btn" ${this._importBusy ? 'disabled' : ''}>${this._lang === 'pl' ? 'Importuj zdania' : 'Import Sentences'}</button>
             ${this._renderImportResult()}
@@ -4641,7 +5034,7 @@ class HASentenceManager extends HTMLElement {
     });
     // HA Sentences tab buttons
     this.shadowRoot.querySelector('#import-ha-btn')?.addEventListener('click', () => this._importHaSentencesToEditor());
-    this.shadowRoot.querySelector('#reload-ha-btn')?.addEventListener('click', () => this._loadHaSentences());
+    this.shadowRoot.querySelector('#reload-ha-btn')?.addEventListener('click', () => { this._haImportText = ''; this._loadHaSentences(); });
     this.shadowRoot.querySelector('#detect-ha-btn')?.addEventListener('click', () => this._autoDetectIntents());
     this.shadowRoot.querySelector('#parse-ha-yaml-btn')?.addEventListener('click', () => {
       const yaml = this.shadowRoot.querySelector('#ha-yaml-paste')?.value;
@@ -4649,12 +5042,18 @@ class HASentenceManager extends HTMLElement {
       const newFileName = this.shadowRoot.querySelector('#ha-new-file-name')?.value?.trim();
       const sourceFile = newFileName || fileSelect || '';
       if (yaml && yaml.trim()) {
-        this._haSentences = this._parseCustomSentencesYaml(yaml);
-        if (this._haSentences) {
-          this._haSentences._sourceFile = sourceFile;
+        let parsed;
+        try { parsed = this._parseCustomSentencesYaml(yaml); }
+        catch (error) {
+          // Keep the pasted text on screen so that the line can be corrected.
+          this.showNotification(this._yamlErrorText(error), 'error');
+          return;
         }
-        if (this._haSentences && Object.keys(this._haSentences.intents).length > 0) {
-          this.showNotification(this._lang === 'pl' ? 'YAML sparsowany pomyślnie!' : 'YAML parsed successfully!', 'success');
+        this._haSentences = parsed;
+        this._haImportText = '';
+        this._haSentences._sourceFile = sourceFile;
+        if (Object.keys(this._haSentences.intents).length > 0) {
+          this.showNotification(this._lang === 'pl' ? 'Odczytano YAML.' : 'YAML read.', 'success');
         } else {
           this.showNotification(this._lang === 'pl' ? 'Nie znaleziono intentów w YAML' : 'No intents found in YAML', 'error');
         }
@@ -6088,6 +6487,7 @@ ${_RESPONSIVE_CONTROL_CSS}${SM_TAB_ROWS_CSS}${SM_ACTIONS_CSS}
   }
 
   _invalidateSession(keepPublicReads = false) {
+    this._haImportText = '';
     this._dataEpoch++;
     this._dropSentenceUndo();
     this._invalidateSentenceReads();
