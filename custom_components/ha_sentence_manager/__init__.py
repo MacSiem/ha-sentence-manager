@@ -140,7 +140,11 @@ async def _async_release_runtime(hass: HomeAssistant) -> None:
     """Drop repairs, the coordinator and storage. Sentence files stay."""
     async_clear_issues(hass)
     bucket = hass.data.get(DOMAIN, {})
-    bucket.pop("coordinator", None)
+    for stop in bucket.pop("coordinator_stops", ()):
+        stop()
+    if (coordinator := bucket.pop("coordinator", None)) is not None:
+        # Its own async_on_unload registration is skipped in the same way.
+        await coordinator.async_shutdown()
     storage = bucket.pop("storage", None)
     if storage is not None:
         storage.on_change = None

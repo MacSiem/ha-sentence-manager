@@ -89,9 +89,11 @@ async def async_get_coordinator(
             else:
                 await coordinator.async_refresh()
 
-        entry.async_on_unload(
-            async_dispatcher_connect(hass, SIGNAL_SENTENCES_CHANGED, _storage_changed)
-        )
-        entry.async_on_unload(entry.add_update_listener(_policy_changed))
+        # Released with the runtime: Home Assistant 2025.2 does not run
+        # async_on_unload callbacks after a failed setup.
+        bucket["coordinator_stops"] = [
+            async_dispatcher_connect(hass, SIGNAL_SENTENCES_CHANGED, _storage_changed),
+            entry.add_update_listener(_policy_changed),
+        ]
         bucket["coordinator"] = coordinator
         return coordinator

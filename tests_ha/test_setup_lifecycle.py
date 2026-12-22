@@ -11,10 +11,16 @@ from homeassistant.config_entries import ConfigEntries, ConfigEntryState
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import ServiceValidationError, Unauthorized
 from homeassistant.helpers import entity_platform, issue_registry as ir
+from homeassistant.helpers.dispatcher import DATA_DISPATCHER
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry, MockUser
 
-from custom_components.ha_sentence_manager.const import CARD_URL, DOMAIN, PANEL_URL_PATH
+from custom_components.ha_sentence_manager.const import (
+    CARD_URL,
+    DOMAIN,
+    PANEL_URL_PATH,
+    SIGNAL_SENTENCES_CHANGED,
+)
 
 PACKAGE = f"custom_components.{DOMAIN}"
 CALLS = (
@@ -126,6 +132,7 @@ def _assert_nothing_left(hass: HomeAssistant, entry: MockConfigEntry) -> None:
     assert entry.state is ConfigEntryState.SETUP_ERROR
     assert "storage" not in hass.data.get(DOMAIN, {})
     assert "coordinator" not in hass.data.get(DOMAIN, {})
+    assert entry.update_listeners == []
     assert _platforms(hass, entry) == []
     assert not [key for key in ir.async_get(hass).issues if key[0] == DOMAIN]
 
@@ -235,3 +242,28 @@ async def test_websocket_commands_report_not_loaded_after_unload(
         # Permissions come first, as before.
         await member.send_json_auto_id(dict(command))
         assert (await member.receive_json())["error"]["code"] == "unauthorized", command["type"]
+
+
+async def test_failed_setup_releases_the_coordinator_subscriptions(hass, base):
+    """Home Assistant 2025.2 skips async_on_unload after a setup exception."""
+    original = ConfigEntries.async_forward_entry_setups
+    seen = []
+
+    async def forward(self, entry, platforms):
+        await original(self, entry, platforms)
+        if coordinator := hass.data[DOMAIN].get("coordinator"):
+            seen.append(coordinator)
+            raise RuntimeError("platforms")
+
+    entry = _entry(hass)
+    with patch.object(ConfigEntries, "async_forward_entry_setups", forward):
+        assert not await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    coordinator, = seen
+    # Update listeners, dispatcher targets and the coordinator's own shutdown.
+    assert (
+        list(entry.update_listeners),
+        list(hass.data.get(DATA_DISPATCHER, {}).get(SIGNAL_SENTENCES_CHANGED, {})),
+        coordinator._shutdown_requested,
+    ) == ([], [], True)
