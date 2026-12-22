@@ -13,11 +13,10 @@
       "upstreamCommit": "5a74b10b0beafc820c21e2f28597527006c7ec70"
     },
     "shared/ha-tools-card-layout.js": {
-      "sourceSha256": "45e4c96468c05c4225e7baae58ec27b3c5b5a34ce98ee563c569f4849acfed14",
-      "version": "1.0.3",
+      "sourceSha256": "d20f816edec8c73720bcc5c4726f1997be417d1387d1d00f165248f4156010bd",
+      "version": "1.0.4",
       "upstream": "ha-tools-shared/shared/ha-tools-card-layout.js",
-      "upstreamCommit": "d057bff4627a1e2321688135ea217b82d40c451b",
-      "localChanges": "Sentence Manager 5.4.2: the full name in the title of a cut-off button/tile name, the same copy as Energy Optimizer 4.1.2; goes to ha-tools-shared 1.0.4."
+      "upstreamCommit": "e2128b95b2b1b5905cd1e68f476358367ed7eaf7"
     }
   }
 }

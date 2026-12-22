@@ -16,7 +16,7 @@ Manage Home Assistant Assist custom sentences (intents, slots, responses) from a
 
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2025.2+-blue.svg?logo=homeassistant)](https://www.home-assistant.io/) [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE) [![Version](https://img.shields.io/github/v/release/MacSiem/ha-sentence-manager)](https://github.com/MacSiem/ha-sentence-manager/releases)
 
-Current version: **5.4.2**. Requires Home Assistant 2025.2 or later. Version 5.4.0 added small card sizes for dashboards (see [Card sizes](#card-sizes)) and sentence validation sensors; 5.4.1 refines the full-card window and the sidebar panel on phones; 5.4.2 adds repairs that say what to do, Undo after a deletion and protection against double taps.
+Current version: **5.4.3**. Requires Home Assistant 2025.2 or later. Version 5.4.0 added small card sizes for dashboards (see [Card sizes](#card-sizes)) and sentence validation sensors; 5.4.1 refines the full-card window and the sidebar panel on phones; 5.4.2 adds repairs that say what to do, Undo after a deletion and protection against double taps; 5.4.3 keeps the services available when the integration is not loaded and recovers cleanly from a failed setup.
 
 ## How it works
 

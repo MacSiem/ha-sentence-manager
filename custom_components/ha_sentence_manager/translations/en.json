@@ -143,6 +143,9 @@
     }
   },
   "exceptions": {
+    "not_loaded": {
+      "message": "Sentence Manager is not loaded. Add it or enable it under Settings → Devices & services, or reload it there, and try again."
+    },
     "sentence_not_found": {
       "message": "No saved sentence entry with ID {sentence_id} was found. It may have been deleted or its file changed. Use List sentences to get the current IDs and try again."
     },

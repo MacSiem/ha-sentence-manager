@@ -32,6 +32,8 @@ def load_sources(storage_source):
     module("homeassistant.config_entries", ConfigEntry=object)
     module("homeassistant.const", Platform=types.SimpleNamespace(BINARY_SENSOR="binary_sensor", BUTTON="button", SENSOR="sensor"))
     module("homeassistant.helpers", __path__=[])
+    module("homeassistant.helpers.config_validation", config_entry_only_config_schema=lambda domain: None)
+    module("homeassistant.helpers.typing", ConfigType=dict)
     module("homeassistant.helpers.service", async_register_admin_service=lambda *a: None)
     module("homeassistant.helpers.dispatcher", async_dispatcher_send=lambda *a: None)
     module("homeassistant.util", __path__=[])
@@ -50,9 +52,9 @@ def load_sources(storage_source):
         return True
     module(pkg + ".frontend", async_register_card=noop, async_register_panel=noop,
            async_register_static=noop, async_unregister_card=noop,
+           async_card_rollback=noop, async_panel_rollback=lambda *a: noop,
            async_unregister_panel=lambda *a: None)
-    module(pkg + ".services", async_register_services=lambda *a: None,
-           async_unregister_services=lambda *a: None)
+    module(pkg + ".services", async_register_services=lambda *a: None)
     module(pkg + ".issues", async_clear_issues=lambda *a: None)
     component = SOURCE / "custom_components/ha_sentence_manager"
     def load(name, path, package=False):

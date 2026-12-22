@@ -328,6 +328,15 @@ test('reload: administrator only, only with ha_sentence_manager.reload, asks fir
   assert.equal(tile.shadowRoot.querySelectorAll('[data-hat-action]').length, 0, 'quick_actions: [] hides the action');
 });
 
+test('reload: not offered while the card says the integration is not set up, although the service exists', async t => {
+  const { mount } = shell(t);
+  const { hass } = smallHass({ admin: true, services: { ha_sentence_manager: { reload: {} } } });
+  const card = mount(hass, { variant: 'compact' });
+  await flush();
+  assert.equal(text(card.shadowRoot.querySelector('.hat-l-value')), 'Not set up');
+  assert.equal(card.shadowRoot.querySelectorAll('[data-hat-action]').length, 0);
+});
+
 test('XSS: name, title and values are escaped on every small size', async t => {
   const { mount } = shell(t);
   const { entities, states } = contract();
@@ -502,5 +511,5 @@ test('the version is the same in the banner, manifest, const and package metadat
   const constants = readFileSync(resolve(ROOT, 'custom_components/ha_sentence_manager/const.py'), 'utf8');
   assert.match(source.split('\n')[0], new RegExp(`ha-sentence-manager v${manifest.version.replace(/\./g, '\\.')} `));
   assert.match(constants, new RegExp(`^VERSION = "${manifest.version.replace(/\./g, '\\.')}"$`, 'm'));
-  assert.equal(manifest.version, '5.4.2');
+  assert.equal(manifest.version, '5.4.3');
 });

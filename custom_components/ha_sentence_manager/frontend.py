@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 import hashlib
 import logging
 from pathlib import Path
@@ -87,6 +88,34 @@ def _is_foreign_copy(url: str) -> bool:
     return filename == CARD_FILENAME and not _is_ours(url)
 
 
+async def async_card_rollback(hass: HomeAssistant) -> Callable[[], Awaitable[None]]:
+    """Return an undo for whatever :func:`async_register_card` adds from now on.
+
+    Resources and script URLs that exist now are left in place.
+    """
+    url = versioned_card_url(hass)
+    manager = hass.data.get(frontend.DATA_EXTRA_MODULE_URL)
+    had_url = manager is not None and url in manager.urls
+    resources = _resources(hass)
+    before: set[str] | None = None
+    if resources is not None and hasattr(resources, "async_create_item"):
+        if not getattr(resources, "loaded", True):
+            await resources.async_load()
+            resources.loaded = True
+        before = {item["id"] for item in resources.async_items()}
+
+    async def _undo() -> None:
+        if before is not None:
+            for item in list(resources.async_items()):
+                if item["id"] not in before and _is_ours(item.get("url", "")):
+                    await resources.async_delete_item(item["id"])
+        current = hass.data.get(frontend.DATA_EXTRA_MODULE_URL)
+        if not had_url and current is not None and url in current.urls:
+            frontend.remove_extra_js_url(hass, url)
+
+    return _undo
+
+
 async def async_register_card(hass: HomeAssistant) -> str:
     """Make the card available to dashboards.
 
@@ -154,6 +183,17 @@ async def async_register_panel(hass: HomeAssistant) -> bool:
         config={},
     )
     return True
+
+
+def async_panel_rollback(hass: HomeAssistant) -> Callable[[], Awaitable[None]]:
+    """Return an undo that removes the panel only if it does not exist yet."""
+    existed = PANEL_URL_PATH in hass.data.get(frontend.DATA_PANELS, {})
+
+    async def _undo() -> None:
+        if not existed:
+            async_unregister_panel(hass)
+
+    return _undo
 
 
 def async_unregister_panel(hass: HomeAssistant) -> None:

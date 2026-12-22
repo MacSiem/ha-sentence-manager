@@ -55,8 +55,6 @@ ATTR_LANGUAGE = "language"
 
 _ANONYMOUS_LIST_FIELDS = ("id", "language", "intent", "revision")
 
-SERVICES = (SERVICE_RELOAD, SERVICE_CREATE, SERVICE_UPDATE, SERVICE_DELETE, SERVICE_LIST)
-
 _RELOAD_FIELD = {vol.Optional(ATTR_RELOAD, default=True): cv.boolean}
 
 CREATE_SCHEMA = vol.Schema({**SENTENCE_CREATE_FIELDS, **_RELOAD_FIELD})
@@ -86,7 +84,13 @@ LIST_SCHEMA = vol.Schema({vol.Optional(ATTR_LANGUAGE): str})
 
 
 def _storage(hass: HomeAssistant) -> SentenceStorage:
-    return hass.data[DOMAIN]["storage"]
+    """Return the loaded entry's storage; services outlive the entry."""
+    storage = hass.data.get(DOMAIN, {}).get("storage")
+    if storage is None:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="not_loaded"
+        )
+    return storage
 
 
 async def _async_require_admin(hass: HomeAssistant, call: ServiceCall) -> User | None:
@@ -154,10 +158,11 @@ async def _async_reload_conversation(hass: HomeAssistant, call: ServiceCall) -> 
 
 
 def async_register_services(hass: HomeAssistant) -> None:
-    """Register the integration services (idempotent across entry reloads)."""
+    """Register the integration services once, from ``async_setup``."""
 
     async def _handle_reload(call: ServiceCall) -> None:
         await _async_require_admin(hass, call)
+        _storage(hass)  # Refuse while no entry is loaded.
         await _async_reload_conversation(hass, call)
         # Hand-edited files: show the new count and validation result now.
         if (coordinator := hass.data.get(DOMAIN, {}).get("coordinator")) is not None:
@@ -258,9 +263,3 @@ def async_register_services(hass: HomeAssistant) -> None:
         hass.services.async_register(
             DOMAIN, service, handler, schema=schema, supports_response=supports_response
         )
-
-
-def async_unregister_services(hass: HomeAssistant) -> None:
-    """Remove every integration service."""
-    for service in SERVICES:
-        hass.services.async_remove(DOMAIN, service)

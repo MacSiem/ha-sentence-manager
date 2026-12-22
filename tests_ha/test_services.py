@@ -201,7 +201,7 @@ def test_services_yaml_has_no_inline_names_and_full_translations():
                 assert translated["fields"][field]["name"]
                 assert translated["fields"][field]["description"]
             assert set(translated.get("fields", {})) == set(spec.get("fields") or {})
-        for key in ("sentence_not_found", "invalid_sentence", "sentence_conflict"):
+        for key in ("not_loaded", "sentence_not_found", "invalid_sentence", "sentence_conflict"):
             assert strings["exceptions"][key]["message"]
         assert strings["entity"]["sensor"]["last_change"]["name"]
 
