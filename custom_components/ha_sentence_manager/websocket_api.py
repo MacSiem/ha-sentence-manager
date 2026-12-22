@@ -43,9 +43,24 @@ def all_household_can_read(entry: ConfigEntry) -> bool:
     return entry.options.get(CONF_ALLOW_HOUSEHOLD_READ, True) is True
 
 
-def _storage(hass: HomeAssistant) -> SentenceStorage:
-    """Return the storage instance registered by ``async_setup_entry``."""
-    return hass.data[DOMAIN]["storage"]
+def _storage(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg_id: int
+) -> SentenceStorage | None:
+    """Return the loaded entry's storage, or report ``not_loaded``.
+
+    The commands stay registered after the entry is unloaded.
+    """
+    storage = hass.data.get(DOMAIN, {}).get("storage")
+    if storage is None:
+        connection.send_error(
+            msg_id,
+            "not_loaded",
+            "Sentence Manager is not loaded. Add it or enable it under Settings"
+            " → Devices & services, or reload it there, and try again.",
+            translation_key="not_loaded",
+            translation_domain=DOMAIN,
+        )
+    return storage
 
 
 def _send_invalid(
@@ -89,8 +104,11 @@ async def _async_require_read(
             or user.id in entry.options.get(CONF_HOUSEHOLD_READ_USERS, [])
         ):
             return
-        break
-    raise Unauthorized
+        raise Unauthorized
+    # No loaded entry, so no read policy and no storage: only an administrator
+    # goes on, to be told that the integration is not loaded.
+    if not user.is_admin:
+        raise Unauthorized
 
 
 @websocket_api.websocket_command(
@@ -107,8 +125,10 @@ async def _ws_list(
 ) -> None:
     """Return every persisted sentence, optionally filtered by language."""
     await _async_require_read(hass, connection)
+    if (storage := _storage(hass, connection, msg["id"])) is None:
+        return
     try:
-        items = await _storage(hass).list_all(msg.get("language"))
+        items = await storage.list_all(msg.get("language"))
     except Exception as err:  # noqa: BLE001 — surface as a WS error
         await _async_require_read(hass, connection)
         _LOGGER.exception("list failed: %s", err)
@@ -207,8 +227,10 @@ async def _ws_create(
         "slots": msg.get("slots") or {},
         "response": msg.get("response") or "",
     }
+    if (storage := _storage(hass, connection, msg["id"])) is None:
+        return
     try:
-        sentence_id = await _storage(hass).create(
+        sentence_id = await storage.create(
             payload, context=connection.context(msg)
         )
     except ValueError as err:
@@ -237,8 +259,10 @@ async def _ws_update(
     msg: dict[str, Any],
 ) -> None:
     """Patch sentences / slots / response on an existing entry."""
+    if (storage := _storage(hass, connection, msg["id"])) is None:
+        return
     try:
-        ok = await _storage(hass).update(
+        ok = await storage.update(
             msg["sentence_id"],
             msg["patch"],
             msg["revision"],
@@ -272,8 +296,10 @@ async def _ws_delete(
     msg: dict[str, Any],
 ) -> None:
     """Delete an entry; the file is removed when it ends up empty."""
+    if (storage := _storage(hass, connection, msg["id"])) is None:
+        return
     try:
-        ok = await _storage(hass).delete(
+        ok = await storage.delete(
             msg["sentence_id"], msg["revision"], context=connection.context(msg)
         )
     except SentenceConflictError as err:

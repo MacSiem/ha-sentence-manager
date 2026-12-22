@@ -1808,10 +1808,18 @@ function _countLabel(count, lang, en, pl) {
   return `${count} ${n === 1 ? en[0] : en[1]}`;
 }
 
+// The WebSocket commands stay registered while the integration is unloaded.
+function _sentenceNotLoadedText(lang) {
+  return lang === 'pl'
+    ? 'Sentence Manager nie jest załadowany. Dodaj go lub włącz w Ustawienia → Urządzenia oraz usługi albo załaduj tam ponownie, a potem spróbuj jeszcze raz.'
+    : 'Sentence Manager is not loaded. Add it or enable it under Settings → Devices & services, or reload it there, and try again.';
+}
+
 // The integration rejects templates Assist could not load; show its reason.
 function _sentenceSaveErrorText(error, lang) {
   const pl = lang === 'pl';
   const key = typeof error?.translation_key === 'string' ? error.translation_key : '';
+  if (error?.code === 'not_loaded') return _sentenceNotLoadedText(lang);
   if (key === 'blank_sentence') {
     return pl ? 'Zdanie nie może być puste ani składać się z samych spacji.' : 'Sentences must not be empty or contain only spaces.';
   }
@@ -2813,7 +2821,7 @@ class HASentenceManager extends HTMLElement {
       if (this._disconnectPending || epoch !== this._dataEpoch || listGeneration !== this._sentenceListGeneration || !this._hass) return;
       if (e?.code === 'unauthorized') this._sentenceAccessPending = false;
       this._updateSentenceReadAccess(e);
-      this._apiError = this._sentenceReadDenied ? this._sentenceReadDeniedMessage() : e?.code === 'unknown_command' ? this._integrationMissingHint() : e.message || String(e);
+      this._apiError = this._sentenceReadDenied ? this._sentenceReadDeniedMessage() : e?.code === 'unknown_command' ? this._integrationMissingHint() : _sentenceSaveErrorText(e, this._lang);
       if (background && this._apiError === previousError && !wasAccessPending) return;
       preserveDrafts ? this._renderPreservingDrafts() : this.render();
       return;
@@ -2883,7 +2891,7 @@ class HASentenceManager extends HTMLElement {
     } catch (e) {
       if (this._disconnectPending || epoch !== this._dataEpoch || groupGeneration !== this._sentenceGroupGeneration || !this._hass) return;
       this._updateSentenceReadAccess(e);
-      this._haSentencesError = this._sentenceReadDenied ? this._sentenceReadDeniedMessage() : e?.code === 'unknown_command' ? this._integrationMissingHint() : e?.message || String(e);
+      this._haSentencesError = this._sentenceReadDenied ? this._sentenceReadDeniedMessage() : e?.code === 'unknown_command' ? this._integrationMissingHint() : e?.code === 'not_loaded' ? _sentenceNotLoadedText(this._lang) : e?.message || String(e);
       this._apiError = this._haSentencesError;
       this._haSentences = null;
     }
@@ -3448,6 +3456,7 @@ class HASentenceManager extends HTMLElement {
       conflict: ['The stored sentence changed. Reload and review it.', 'Zapisane zdanie się zmieniło. Odśwież i sprawdź je.'],
       create_failed: ['The server could not save the sentence', 'Serwer nie mógł zapisać zdania'],
       unauthorized: ['Administrator access is required', 'Wymagane są uprawnienia administratora'],
+      not_loaded: [_sentenceNotLoadedText('en'), _sentenceNotLoadedText('pl')],
     };
     return (reasons[code] || ['Save could not be confirmed. Review the stored list before retrying.', 'Nie potwierdzono zapisu. Sprawdź zapisaną listę przed ponowieniem.'])[this._lang === 'pl' ? 1 : 0];
   }
@@ -3711,7 +3720,7 @@ class HASentenceManager extends HTMLElement {
     } catch (e) {
       if (this._disconnectPending || epoch !== this._dataEpoch) return;
       console.warn('[ha-sentence-manager] deleteSentence failed', e);
-      this.showNotification(`${this._lang === 'pl' ? 'Usuwanie nie powiodło się' : 'Delete failed'}: ${e.message || e}`, 'error');
+      this.showNotification(`${this._lang === 'pl' ? 'Usuwanie nie powiodło się' : 'Delete failed'}: ${_sentenceSaveErrorText(e, this._lang)}`, 'error');
       return;
     }
     if (this._disconnectPending || epoch !== this._dataEpoch) return;
@@ -4199,6 +4208,7 @@ class HASentenceManager extends HTMLElement {
       return;
     }
     let created = 0;
+    let notLoaded = false;
     for (const item of toCreate) {
       if (this._disconnectPending || epoch !== this._dataEpoch) return;
       try {
@@ -4213,6 +4223,7 @@ class HASentenceManager extends HTMLElement {
       } catch (e) {
         if (this._disconnectPending || epoch !== this._dataEpoch) return;
         console.warn('[ha-sentence-manager] HA-import row failed', e, item);
+        if (e?.code === 'not_loaded') notLoaded = true;
       }
     }
     if (this._disconnectPending || epoch !== this._dataEpoch) return;
@@ -4227,7 +4238,7 @@ class HASentenceManager extends HTMLElement {
       : (reloaded
         ? (this._lang === 'pl' ? 'Żądanie przeładowania HA zakończone.' : 'HA reload request completed.')
         : (this._lang === 'pl' ? 'Nie potwierdzono przeładowania HA.' : 'HA reload was not confirmed.'));
-    const failed = partial ? (this._lang === 'pl' ? ' Nie wszystkie zdania zapisano.' : ' Not all sentences were saved.') : '';
+    const failed = notLoaded ? ` ${_sentenceNotLoadedText(this._lang)}` : partial ? (this._lang === 'pl' ? ' Nie wszystkie zdania zapisano.' : ' Not all sentences were saved.') : '';
     this.showNotification(`${count}. ${result}${failed}`, created > 0 && reloaded && !partial ? 'success' : 'error');
   }
 

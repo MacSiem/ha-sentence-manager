@@ -205,3 +205,33 @@ async def test_failed_setup_removes_only_its_own_script_url(hass: HomeAssistant,
         await hass.async_block_till_done()
 
     assert ours() == before
+
+
+WS_STORAGE_COMMANDS = (
+    {"type": "ha_sentence_manager/list"},
+    {"type": "ha_sentence_manager/create", "language": "en", "intent": "HassTurnOn", "sentences": ["x"]},
+    {"type": "ha_sentence_manager/update", "sentence_id": "en:HassTurnOn:v2_00000000",
+     "patch": {"response": "x"}, "revision": "r"},
+    {"type": "ha_sentence_manager/delete", "sentence_id": "en:HassTurnOn:v2_00000000", "revision": "r"},
+)
+
+
+async def test_websocket_commands_report_not_loaded_after_unload(
+    hass, base, hass_ws_client, hass_read_only_access_token
+):
+    entry = _entry(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    admin = await hass_ws_client(hass)
+    member = await hass_ws_client(hass, access_token=hass_read_only_access_token)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+    for command in WS_STORAGE_COMMANDS:
+        await admin.send_json_auto_id(dict(command))
+        error = (await admin.receive_json())["error"]
+        assert (error["code"], error.get("translation_key"), error.get("translation_domain")) == (
+            "not_loaded", "not_loaded", DOMAIN
+        ), command["type"]
+        # Permissions come first, as before.
+        await member.send_json_auto_id(dict(command))
+        assert (await member.receive_json())["error"]["code"] == "unauthorized", command["type"]

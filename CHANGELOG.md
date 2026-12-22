@@ -3,6 +3,7 @@
 ## 5.4.3 (2026-12-22)
 
 - The Sentence Manager actions now stay available when the integration failed to start or was unloaded, so automations that use them are not reported as using unknown actions. Running one then shows a message that says what to do, in English or Polish.
+- When the integration is not loaded, saving, editing or deleting from a card that is still open now says so, in English or Polish, instead of a bare `'storage'` error.
 - A start that fails halfway now cleans up after itself, so you can reload the integration without restarting Home Assistant.
 - On the small card sizes, a validation error now also tints the card background red. Compact cards keep the same height for administrators and household members, and show the full text of a cut-off line when you point at it.
 
@@ -184,8 +185,6 @@
 
 ### Added
 - getGridOptions() for sections (grid) layout sizing.
-
-# Changelog
 
 ## 5.0.0 — 2026-05-13
 
