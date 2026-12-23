@@ -7,6 +7,7 @@ of its content reaches the log. Synthetic data only.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from pathlib import Path
@@ -335,7 +336,7 @@ FAILURES = {
 async def test_an_unexpected_error_is_logged_without_its_text(hass, setup, caplog, command, kind):
     _, ws, action, _ = setup
     storage = hass.data[DOMAIN]["storage"]
-    name = {"list": "list_all"}.get(command, command)
+    name = {"list": "list_all", "create": "create_or_restore"}.get(command, command)
     with patch.object(storage, name, side_effect=kind(SECRET)):
         error = await ws(command, **FAILURES.get(command, {}))
         expected = "invalid_payload" if kind is ValueError else f"{command}_failed"
@@ -353,7 +354,8 @@ async def test_a_conflict_is_reported_as_a_conflict(hass, setup, caplog, command
     from custom_components.ha_sentence_manager.storage import SentenceConflictError
 
     _, ws, _, _ = setup
-    with patch.object(hass.data[DOMAIN]["storage"], command, side_effect=SentenceConflictError("x")):
+    name = {"create": "create_or_restore"}.get(command, command)
+    with patch.object(hass.data[DOMAIN]["storage"], name, side_effect=SentenceConflictError("x")):
         assert (await ws(command, **FAILURES[command]))["code"] == "conflict"
     assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
 
@@ -473,6 +475,31 @@ async def test_undo_with_an_unknown_id_or_another_intent_says_so(hass, setup):
     assert (await undo(ws, row))["restored"] is True
 
 
+async def test_undo_with_other_content_saves_what_was_given(hass, setup):
+    _, ws, _, _ = setup
+    path = folder(hass) / "ha_sentence_manager_Bad.yaml"
+    path.write_text(HAND_WRITTEN)
+    row = next(row for row in await ws("list") if row["intent"] == "Bad")
+    await ws("delete", sentence_id=row["id"], revision=row["revision"])
+    for other in ({"sentences": ["something else"]}, {"response": "other"}, {"slots": {"level": 6}}):
+        assert (await undo(ws, row, **other))["restored"] is False
+    saved = yaml.safe_load(path.read_text())["intents"]["Bad"]["data"]
+    assert saved[0]["sentences"] == ["something else"] and saved[1]["response"] == "other" and saved[2]["slots"] == {"level": 6}
+    assert not any("requires_context" in entry for entry in saved)
+    # The card sends the slots with their types.
+    assert (await undo(ws, row, slots=row["slot_values"]))["restored"] is True
+
+
+async def test_two_undo_requests_at_once_restore_the_entry_once(hass, setup):
+    storage = hass.data[DOMAIN]["storage"]
+    (folder(hass) / "ha_sentence_manager_Bad.yaml").write_text(HAND_WRITTEN)
+    row = next(row for row in await storage.list_all() if row["intent"] == "Bad")
+    await storage.delete(row["id"], row["revision"])
+    payload = {**{key: row[key] for key in ("language", "intent", "sentences", "slots", "response")}, "undo_of": row["id"]}
+    replies = await asyncio.gather(*(storage.create_or_restore(payload) for _ in range(2)))
+    assert sorted(restored for _, restored in replies) == [False, True]
+
+
 async def test_only_the_last_deleted_entries_are_kept(hass, setup):
     _, ws, _, _ = setup
     storage = hass.data[DOMAIN]["storage"]
@@ -481,4 +508,4 @@ async def test_only_the_last_deleted_entries_are_kept(hass, setup):
         row = next(row for row in await ws("list") if row["id"] == created["id"])
         await ws("delete", sentence_id=row["id"], revision=row["revision"])
     assert len(storage._deleted) == 20
-    assert storage.can_restore(created["id"], "en", "Many")
+    assert (await undo(ws, row))["restored"] is True

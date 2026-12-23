@@ -101,7 +101,7 @@ Without `variant` the card is the full Sentence Manager described below, exactly
 |---|---|---|
 | `button` | 6 × 1 (min 3 columns) | Icon, name and the number of sentences; the validation result and the last change when there is room; a round reload button for administrators |
 | `tile` | 6 × 1 (min 3 columns, up to 2 rows) | Icon, name, the number of sentences, the validation result and the time of the last change |
-| `compact` | 12 columns, height to fit (min 2 rows) | Name, the number of sentences, a summary line and the reload action. On a narrow card (about half the width of a phone) only the number of sentences (or **No data** / **Not set up**), without the name; a name you set yourself stays |
+| `compact` | 12 columns, height to fit (min 2 rows) | Name, the number of sentences, a summary line and the reload action. On a narrow card (about half the width of a phone) only the number of sentences (or **No data** / **Not set up**), without the name; a name you set yourself stays, shortened when there is no room for it, and goes only on a very narrow card |
 | `full` | 12 columns | The full Sentence Manager |
 
 The value is the number of saved sentence entries, the same rows as on the Sentences tab; one entry can hold several phrases. Validation errors are shown as a separate part, for example `12 sentences · 2 validation errors`, and are never added to the number of sentences. The colour is red only when Assist cannot load a saved sentence or file, green when the saved sentences were checked without errors, and neutral when the validation sensors are not available. On very narrow cards (3 columns) only the number and a state icon are shown; the full breakdown is always in the tooltip and the screen reader label.

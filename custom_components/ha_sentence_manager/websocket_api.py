@@ -328,11 +328,8 @@ async def _ws_create(
         return
     if (storage := _storage(hass, connection, msg["id"])) is None:
         return
-    restored = "undo_of" in payload and storage.can_restore(
-        payload["undo_of"], payload["language"], payload["intent"]
-    )
     try:
-        sentence_id = await storage.create(
+        sentence_id, restored = await storage.create_or_restore(
             payload, context=connection.context(msg)
         )
     except Exception as err:  # noqa: BLE001

@@ -23,7 +23,7 @@
 - Deleting the last entry of a file no longer deletes lists, expansion rules and other content you wrote in that file by hand. The file is removed only when nothing else is in it. As with every change made by the card, comments in the file are not kept.
 - When an import was interrupted after everything was saved and the account is no longer an administrator, the card says to ask an administrator to reload the sentences.
 - In **Developer tools → Actions → Create sentence** the description of the Slots field says that a value can be text, a number or a list.
-- On the small card sizes, a validation error now also tints the card background red, and the error text is easier to read in the light and dark theme. Compact cards keep the same height for administrators and household members, and show the full text of a cut-off line when you point at it. On a narrow compact card, such as half the width of a phone, the number of sentences, **No data** or **Not set up** is shown whole instead of a cut-off name next to it. A name you set yourself stays.
+- On the small card sizes, a validation error now also tints the card background red, and the error text is easier to read in the light and dark theme. Compact cards keep the same height for administrators and household members, and show the full text of a cut-off line when you point at it. On a narrow compact card, such as half the width of a phone, the number of sentences, **No data** or **Not set up** is shown whole instead of a cut-off name next to it. A name you set yourself stays, shortened when there is no room for it, and goes only on a very narrow card.
 
 ## 5.4.2 (2026-12-20)
 

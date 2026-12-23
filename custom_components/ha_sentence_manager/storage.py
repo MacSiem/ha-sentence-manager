@@ -372,10 +372,17 @@ class SentenceStorage:
     async def create(
         self, payload: dict[str, Any], *, context: Context | None = None
     ) -> str:
-        """Append a new sentence entry and return its generated id.
+        """Append a new sentence entry and return its generated id."""
+        return (await self.create_or_restore(payload, context=context))[0]
+
+    async def create_or_restore(
+        self, payload: dict[str, Any], *, context: Context | None = None
+    ) -> tuple[str, bool]:
+        """Append an entry; return its id and whether a deleted one was restored.
 
         ``undo_of`` is the ID of an entry deleted a moment ago: that entry is
-        saved again as it was in the file, with the fields added by hand.
+        saved again as it was in the file, with the fields added by hand. When
+        the payload is not that entry, the payload itself is saved.
         """
         language = str(payload["language"]).strip()
         intent = str(payload["intent"]).strip()
@@ -387,7 +394,7 @@ class SentenceStorage:
             raise InvalidEntryError("language, intent, and non-empty sentences are required")
 
         sentence_id = f"{quote(language, safe='')}:{quote(intent, safe='')}:v2_{uuid.uuid4().hex[:8]}"
-        await self.hass.async_add_executor_job(
+        restored = await self.hass.async_add_executor_job(
             self._create_sync,
             language,
             intent,
@@ -398,13 +405,24 @@ class SentenceStorage:
             undo_of,
         )
         self._notify("create", sentence_id, context)
-        return sentence_id
+        return sentence_id, restored
 
-    def can_restore(self, sentence_id: str, language: str, intent: str) -> bool:
-        """True while the deleted entry can be saved again with all its fields."""
-        return sentence_id in self._deleted and self._parse_id(sentence_id)[:2] == (
-            language.strip(), intent.strip()
+    def _kept_entry(
+        self, undo_of: Any, language: str, intent: str, sentences: list[str], slots: dict[str, Any], response: str
+    ) -> dict[str, Any] | None:
+        """Return the deleted entry when the given fields are the ones it had."""
+        entry = self._deleted.get(undo_of)
+        if entry is None or self._parse_id(undo_of)[:2] != (language, intent):
+            return None
+        row = self._normalize(undo_of, language, intent, entry)
+        same = (
+            row is not None
+            and row["sentences"] == [str(s) for s in sentences]
+            and row["response"] == response
+            # As text or with the types; JSON does not tell 1.0 from 1.
+            and (row["slots"] == {str(k): str(v) for k, v in slots.items()} or row.get("slot_values") == slots)
         )
+        return entry if same else None
 
     async def update(
         self,
@@ -1003,7 +1021,8 @@ class SentenceStorage:
         response: str,
         sentence_id: str,
         undo_of: str | None = None,
-    ) -> None:
+    ) -> bool:
+        kept = self._kept_entry(undo_of, language, intent, sentences, slots, response)
         sentences = validate_sentence_templates(sentences)
         path = self._path_for(language, intent)
         loaded, revision = self._load_with_revision(path)
@@ -1024,13 +1043,11 @@ class SentenceStorage:
         if response:
             entry["response"] = response
         self._refuse_unusable_text(entry)
-        restored = undo_of is not None and self.can_restore(undo_of, language, intent)
-        if restored:
-            entry = self._deleted[undo_of]
-        data.append(entry)
+        data.append(entry if kept is None else kept)
         self._commit(path, loaded, revision, meta_path, ids + [sentence_id], data, ids, previous_fingerprints)
-        if restored:
+        if kept is not None:
             del self._deleted[undo_of]
+        return kept is not None
 
     @_serialized_io
     def _update_sync(
