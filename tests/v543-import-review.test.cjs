@@ -249,3 +249,20 @@ test('spaces around the intent and the language do not make a new entry', async 
   assert.match(await f.importHa('language: "en "\nintents:\n  "A ":\n    data:\n      - sentences: [one]\n'), /already in the editor/);
   assert.deepEqual(f.store.created, []);
 });
+
+test('Save names the reason in the card language for every code the server sends', async t => {
+  const codes = { invalid_format: [/up to 1000 phrases/, /do 1000 fraz/], invalid_payload: [/is not valid\. Check/, /jest nieprawidłowy\. Sprawdź/], conflict: [/Reload the list/, /Odśwież listę/], create_failed: [/Nothing was changed/, /Nic nie zmieniono/] };
+  for (const [index, language] of ['en', 'pl'].entries()) for (const [code, texts] of Object.entries(codes)) {
+    const env = setup(t, [], { language });
+    env.store.fail = () => ({ code, message: 'raw server text' });
+    const shown = [];
+    env.card.showNotification = message => shown.push(message);
+    env.show('editor');
+    env.card.shadowRoot.querySelector('#trigger-input').value = 'one';
+    env.card.shadowRoot.querySelector('#intent-input').value = 'A';
+    await env.card._saveSentenceOnce();
+    assert.equal(shown.length, 1);
+    assert.match(shown[0], texts[index]);
+    assert.doesNotMatch(shown[0], /raw server text/);
+  }
+});

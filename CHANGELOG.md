@@ -11,7 +11,8 @@
 - When the integration is not loaded, saving, editing or deleting from a card that is still open now says so, in English or Polish, instead of a bare `'storage'` error.
 - A start that fails halfway now cleans up after itself, so you can reload the integration without restarting Home Assistant.
 - **Developer tools → Actions → Create sentence** shows the description of the Sentences field instead of a translation error.
-- A broken sentence file is reported in the log once, and again only after the file changes, instead of every time it is read. The message gives the file, the kind of error and the line and column, not the content of the file.
+- A broken sentence file is reported in the log once, and again only after the file changes, instead of every time it is read. The message gives the file, the kind of error and the line and column, not the content of the file. An impossible date in one file, such as `2026-13-45`, no longer keeps the whole list from loading.
+- When saving fails, the card gives the reason in English or Polish instead of the server's English text.
 - When **Reload sentences** on a small card fails, one message says why.
 - On the small card sizes, a validation error now also tints the card background red, and the error text is easier to read in the light and dark theme. Compact cards keep the same height for administrators and household members, and show the full text of a cut-off line when you point at it.
 

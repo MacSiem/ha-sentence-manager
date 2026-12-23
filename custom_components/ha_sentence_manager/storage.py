@@ -141,6 +141,11 @@ MAX_SLOT_DEPTH = 8
 _MAX_SAFE_INTEGER = 2**53 - 1
 
 
+# Everything PyYAML raises for a file it cannot turn into data: also an impossible date
+# (2026-13-45), which is a plain ValueError, and nesting beyond the recursion limit.
+_UNREADABLE = (yaml.YAMLError, ValueError, OverflowError, RecursionError, OSError)
+
+
 def _is_card_float(value: int) -> bool:
     """True for a whole number written the way a browser writes a large float.
 
@@ -470,7 +475,7 @@ class SentenceStorage:
         except FileNotFoundError:
             self._reported.pop(path, None)
             return None, None
-        except (yaml.YAMLError, OSError) as err:
+        except _UNREADABLE as err:
             if require_complete:
                 # The YAML error quotes the file, so it is not chained.
                 raise ValueError("Could not read managed sentences") from None
@@ -741,7 +746,7 @@ class SentenceStorage:
                         loaded = yaml.safe_load(handle.read())
                 except FileNotFoundError:
                     continue
-                except (yaml.YAMLError, OSError, UnicodeDecodeError):
+                except _UNREADABLE:
                     kinds["unreadable_file"] += 1
                     languages.add(lang)
                     continue

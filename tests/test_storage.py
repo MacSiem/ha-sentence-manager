@@ -676,5 +676,27 @@ class SentenceTemplateValidationTests(unittest.TestCase):
                              storage_module.validate_sentence_templates(["turn on [the] (qa|test) {name}"]))
 
 
+class UnreadableValueTests(unittest.TestCase):
+    """PyYAML reports some bad values with plain Python errors, not a YAML error."""
+
+    BAD = ["when: 2026-13-45", "when: 2026-12-23 25:61:00", "deep: " + "[" * 3000 + "]" * 3000]
+
+    def test_one_unreadable_file_does_not_hide_the_others(self) -> None:
+        for text in self.BAD:
+            with self.subTest(text=text[:30]), tempfile.TemporaryDirectory() as folder:
+                storage = SentenceStorage(hass=_FakeHass(folder))
+                storage._create_sync("en", "HassTurnOn", ["turn on qa"], {}, "", "en:HassTurnOn:v2_aaaaaaaa")
+                bad = Path(storage._path_for("en", "HassTurnOff"))
+                bad.write_text(text, encoding="utf-8")
+                with self.assertLogs(storage_module._LOGGER, "WARNING") as log:
+                    rows = storage._list_all_sync("en")
+                self.assertEqual([["turn on qa"]], [row["sentences"] for row in rows])
+                self.assertIn("Failed to load", log.output[0])
+                self.assertNotIn(text[:15], log.output[0])
+                with self.assertRaises(storage_module.SentenceConflictError):
+                    storage._create_sync("en", "HassTurnOff", ["turn off qa"], {}, "", "en:HassTurnOff:v2_bbbbbbbb")
+                self.assertEqual(text, bad.read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()

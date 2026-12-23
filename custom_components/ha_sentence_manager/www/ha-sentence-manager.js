@@ -2219,6 +2219,9 @@ function _entryMatcher(stored, file) {
 }
 
 // The integration rejects templates Assist could not load; show its reason.
+const _SENTENCE_FILE_FAILED = ['Home Assistant could not read or write the sentence file. Nothing was changed.',
+  'Home Assistant nie mógł odczytać lub zapisać pliku ze zdaniami. Nic nie zmieniono.'];
+
 function _sentenceSaveErrorText(error, lang) {
   const pl = lang === 'pl';
   const key = typeof error?.translation_key === 'string' ? error.translation_key : '';
@@ -2232,6 +2235,15 @@ function _sentenceSaveErrorText(error, lang) {
       ? `„${sentence}” nie jest poprawnym szablonem zdania Assist. Sprawdź, czy każdy nawias otwierający ma nawias zamykający.`
       : `“${sentence}” is not a valid Assist sentence template. Check that every opening bracket has a matching closing bracket.`;
   }
+  const byCode = {
+    invalid_format: ['The entry is not valid or is too long. One entry can have up to 1000 phrases of 2000 characters, 100 slots (name up to 255, value up to 2000 characters) and a response of 10000 characters.',
+      'Wpis jest nieprawidłowy albo za długi. Jeden wpis może mieć do 1000 fraz po 2000 znaków, 100 zmiennych (nazwa do 255, wartość do 2000 znaków) i odpowiedź do 10000 znaków.'],
+    invalid_payload: ['The entry is not valid. Check its phrases, intent and slots.', 'Wpis jest nieprawidłowy. Sprawdź frazy, intent i zmienne.'],
+    conflict: ['The saved sentence has changed in the meantime. Reload the list and try again.', 'Zapisane zdanie zmieniło się w międzyczasie. Odśwież listę i spróbuj ponownie.'],
+    create_failed: _SENTENCE_FILE_FAILED, update_failed: _SENTENCE_FILE_FAILED, delete_failed: _SENTENCE_FILE_FAILED,
+    list_failed: ['Home Assistant could not read the saved sentences.', 'Home Assistant nie mógł odczytać zapisanych zdań.'],
+  };
+  if (Object.prototype.hasOwnProperty.call(byCode, error?.code)) return byCode[error.code][pl ? 1 : 0];
   return error?.message || String(error);
 }
 
