@@ -1811,7 +1811,7 @@ function _countLabel(count, lang, en, pl) {
 // The WebSocket commands stay registered while the integration is unloaded.
 function _sentenceNotLoadedText(lang) {
   return lang === 'pl'
-    ? 'Sentence Manager nie jest załadowany. Dodaj go lub włącz w Ustawienia → Urządzenia oraz usługi albo załaduj tam ponownie, a potem spróbuj jeszcze raz.'
+    ? 'Sentence Manager nie jest załadowany. Dodaj go lub włącz w menu Ustawienia → Urządzenia oraz usługi albo załaduj tam ponownie, a potem spróbuj jeszcze raz.'
     : 'Sentence Manager is not loaded. Add it or enable it under Settings → Devices & services, or reload it there, and try again.';
 }
 
@@ -3240,7 +3240,7 @@ class HASentenceManager extends HTMLElement {
   }
   _integrationMissingHint() {
     return this._lang === 'pl'
-      ? 'Integracja HA Sentence Manager nie jest skonfigurowana. Zainstaluj ją z HACS, jeśli jej nie ma, a potem dodaj w Ustawienia → Urządzenia oraz usługi → Dodaj integrację → HA Sentence Manager.'
+      ? 'Integracja HA Sentence Manager nie jest skonfigurowana. Zainstaluj ją z HACS, jeśli jej nie ma, a potem dodaj w menu Ustawienia → Urządzenia oraz usługi → Dodaj integrację → HA Sentence Manager.'
       : 'The HA Sentence Manager integration is not set up. Install it from HACS if it is missing, then add it under Settings → Devices & services → Add integration → HA Sentence Manager.';
   }
 
@@ -3789,7 +3789,7 @@ class HASentenceManager extends HTMLElement {
 
   _importFailureReason(code) {
     const reasons = {
-      invalid_payload: ['Invalid sentence row', 'Nieprawidłowy wpis zdania'],
+      invalid_payload: ['This entry is not valid. Check its phrases, intent and slots.', 'Ten wpis jest nieprawidłowy. Sprawdź frazy, intent i zmienne.'],
       conflict: ['The stored sentence changed. Reload and review it.', 'Zapisane zdanie się zmieniło. Odśwież i sprawdź je.'],
       create_failed: ['The server could not save the sentence', 'Serwer nie mógł zapisać zdania'],
       unauthorized: ['Administrator access is required', 'Wymagane są uprawnienia administratora'],
@@ -3909,7 +3909,7 @@ class HASentenceManager extends HTMLElement {
     if (result.ignored?.length) notes.push(pl ? `Tych pól Sentence Manager nie zapisuje: ${_esc(result.ignored.join(', '))}.` : `Sentence Manager does not save these fields: ${_esc(result.ignored.join(', '))}.`);
     if (result.reloadFailed || result.listUnavailable) notes.push(pl ? 'Zapis i przeładowanie to osobne wyniki. Odśwież listę i przeładuj zdania.' : 'Saving and reloading are separate outcomes. Refresh the list and reload sentences.');
     const paragraphs = items => items.map(item => `<p>${item}</p>`).join('');
-    return `<div role="status" class="sm-import-result" style="margin-top:12px">${createUiV3({ language: this._lang }).statusHtml(this._importBusy ? 'not_checked' : result.status)}${paragraphs(lines)}${keptList}${notSaved ? `<p>${notSaved}</p>` : ''}${failed}${done}${paragraphs(notes)}${result.failed.length ? `<button type="button" class="btn btn-secondary" id="retry-import-failed-btn" ${this._importBusy ? 'disabled' : ''}>${pl ? 'Ponów tylko niezapisane' : 'Retry failed rows only'}</button>` : ''}</div>`;
+    return `<div role="status" class="sm-import-result" style="margin-top:12px">${createUiV3({ language: this._lang }).statusHtml(this._importBusy ? 'not_checked' : result.status)}${paragraphs(lines)}${keptList}${notSaved ? `<p>${notSaved}</p>` : ''}${failed}${done}${paragraphs(notes)}${result.failed.length ? `<button type="button" class="btn btn-secondary" id="retry-import-failed-btn" ${this._importBusy ? 'disabled' : ''}>${pl ? 'Ponów tylko niezapisane wpisy' : 'Retry unsaved entries only'}</button>` : ''}</div>`;
   }
 
   showNotification(message, type = 'info') {

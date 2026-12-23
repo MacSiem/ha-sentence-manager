@@ -1,6 +1,6 @@
 # Changelog
 
-## 5.4.3 (2026-12-22)
+## 5.4.3 (2026-12-23)
 
 - Export and import in the card now keep everything: every phrase of an entry, its language, intent, slots and response, also with quotes, colons, `#`, emoji and line breaks. Before, only the first phrase was exported, and import saved every entry in Home Assistant's language. Exports made with older versions can still be imported.
 - Import only adds entries. An entry that is already saved is skipped, and a saved entry that has the same phrase but other details stays as it is. The result says how many entries were added, how many were skipped and why, and, after an error, which ones were saved.

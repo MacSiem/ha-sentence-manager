@@ -1,0 +1,39 @@
+{
+  "version": "5.4.3",
+  "source_sha256": "4c5fc6f9b5260da3b14474c8d4d7157b44c03360cf4ee41badfca128ea07b1dd",
+  "source_file": "custom_components/ha_sentence_manager/www/ha-sentence-manager.js",
+  "fixture": "docs/screenshots/_harness.html",
+  "synthetic": true,
+  "browser": "Chromium headless",
+  "device_scale_factor": 2,
+  "method": "Harness opened at 1280 px, the tab selected with the card's own tab button; the partial scene imports three entries, one with an invalid intent, with the Import Sentences button. PNG clipped to the card.",
+  "files": [
+    {
+      "file": "card-sentences-light-5.4.3.png",
+      "sha256": "6c6272538af26dd2026aa1e5ffa4cc7ab5558f2d2889188b43bf3cc5939a7b20",
+      "bytes": 156770,
+      "theme": "light",
+      "scene": "light",
+      "width": 1800,
+      "height": 1616
+    },
+    {
+      "file": "card-sentences-dark-5.4.3.png",
+      "sha256": "c9b19864a626ce5f2a76b60059ad4b4c3082a38d21d157937680d9caff33e047",
+      "bytes": 157549,
+      "theme": "dark",
+      "scene": "dark",
+      "width": 1800,
+      "height": 1616
+    },
+    {
+      "file": "card-partial-import-5.4.3.png",
+      "sha256": "fe823021d14d52f242e5a9b830dccc5a2d70ef8ad338b099607fe3bd94c00eeb",
+      "bytes": 418993,
+      "theme": "dark",
+      "scene": "partial",
+      "width": 1800,
+      "height": 3572
+    }
+  ]
+}

@@ -144,7 +144,7 @@
   },
   "exceptions": {
     "not_loaded": {
-      "message": "Sentence Manager nie jest załadowany. Dodaj go lub włącz w Ustawienia → Urządzenia oraz usługi albo załaduj tam ponownie, a potem spróbuj jeszcze raz."
+      "message": "Sentence Manager nie jest załadowany. Dodaj go lub włącz w menu Ustawienia → Urządzenia oraz usługi albo załaduj tam ponownie, a potem spróbuj jeszcze raz."
     },
     "sentence_not_found": {
       "message": "Nie znaleziono zapisanego wpisu zdań o identyfikatorze {sentence_id}. Mógł zostać usunięty albo jego plik się zmienił. Pobierz aktualne identyfikatory usługą Lista zdań i spróbuj ponownie."

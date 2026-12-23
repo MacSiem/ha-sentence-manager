@@ -79,7 +79,7 @@ class CardEscapingTests(unittest.TestCase):
 
     def test_polish_texts_use_the_menu_names_of_polish_home_assistant(self) -> None:
         card = CARD_PATH.read_text(encoding="utf-8")
-        self.assertIn("dodaj w Ustawienia → Urządzenia oraz usługi → Dodaj integrację → HA Sentence Manager.", card)
+        self.assertIn("dodaj w menu Ustawienia → Urządzenia oraz usługi → Dodaj integrację → HA Sentence Manager.", card)
         self.assertNotRegex(card, r"Napraw(y|ach)\b|Urządzenia i usługi")
 
 

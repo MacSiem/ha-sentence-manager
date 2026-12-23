@@ -40,7 +40,7 @@ Current version: **5.4.3**. Requires Home Assistant 2025.2 or later. Version 5.4
 
 ## Import and Assist results in 5.1
 
-A YAML import reports how many entries were saved and lists failed row ordinals with controlled reasons. A partial import stays **Partial**. Every import reads the stored list first and only adds entries: an entry that is already saved is skipped, and a saved entry with the same phrase but other phrases, slots or response is left unchanged and named in the result. If the stored list cannot be read, nothing is saved. **Retry failed rows only** does the same for the remaining entries, so an entry saved before a lost reply is not created again. Pasting new input with no recognized sentences clears the previous result and retry queue. Row ordinals are imported entries, not YAML line numbers.
+A YAML import reports how many entries were saved and lists the entries that were not saved, each with a reason. A partial import stays **Partial**. Every import reads the stored list first and only adds entries: an entry that is already saved is skipped, and a saved entry with the same phrase but other phrases, slots or response is left unchanged and named in the result. If the stored list cannot be read, nothing is saved. **Retry unsaved entries only** does the same for the remaining entries, so an entry saved before a lost reply is not created again. Pasting new input with no recognized sentences clears the previous result and retry queue. Row ordinals are imported entries, not YAML line numbers.
 
 Since 5.3.1, Assist tests only check the match and never execute the command. A match is **Success**, the closest intent with unmatched slots is **Partial**, and no match is **Error**. A missing or malformed reply is **Unconfirmed**, the command draft stays available and **Check again** repeats only the match check.
 
@@ -52,13 +52,13 @@ The configuration editor follows Home Assistant’s UI language. Its Language fi
 
 | Light | Dark |
 |---|---|
-| ![Sentences tab, light theme](docs/screenshots/card-sentences-light-5.4.2.png) | ![Sentences tab, dark theme](docs/screenshots/card-sentences-dark-5.4.2.png) |
+| ![Sentences tab, light theme](docs/screenshots/card-sentences-light-5.4.3.png) | ![Sentences tab, dark theme](docs/screenshots/card-sentences-dark-5.4.3.png) |
 
-*Sentences tab, captured on version 5.4.2 with synthetic demonstration phrases. Intent headings also show a readable label, for example “Light: set (HassLightSet)”. The card follows the Home Assistant theme.*
+*Sentences tab, captured on version 5.4.3 with synthetic demonstration phrases. Intent headings also show a readable label, for example “Light: set (HassLightSet)”. The card follows the Home Assistant theme.*
 
-![Partial import with a failed row and a results report](docs/screenshots/card-partial-import-5.4.2.png)
+![Partial import with an entry that was not saved and a results report](docs/screenshots/card-partial-import-5.4.3.png)
 
-*Import/Export tab, captured on version 5.4.2: two of three synthetic entries saved; the failed row stays visible for review and retry. These screenshots do not contain household data.*
+*Import/Export tab, captured on version 5.4.3: two of three synthetic entries saved; the entry that was not saved stays visible for review and retry. These screenshots do not contain household data.*
 
 ## Installation
 
