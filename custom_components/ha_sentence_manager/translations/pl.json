@@ -71,7 +71,7 @@
         },
         "slots": {
           "name": "Sloty",
-          "description": "Stałe wartości slotów jako tekst, np. name: Lampa w salonie."
+          "description": "Stałe wartości slotów, np. name: Lampa w salonie. Wartością może być tekst, liczba lub lista."
         },
         "response": {
           "name": "Odpowiedź",

@@ -62,7 +62,7 @@ body.dark ha-sentence-manager{--card-background-color:#1c1e26;--primary-backgrou
     if (/living room lights to (\d+)/.test(t)) {
       const level = t.match(/to (\d+)/)[1];
       return {results: [{
-        match: true, source: 'custom', file: 'custom_sentences/en/ha_sentence_manager.yaml',
+        match: true, source: 'custom', file: 'custom_sentences/en/ha_sentence_manager_HassLightSet.yaml',
         sentence_template: 'Set {area} lights to {brightness} percent',
         intent: {name: 'HassLightSet'},
         slots: {area: 'Living Room', brightness: Number(level)},
@@ -70,7 +70,7 @@ body.dark ha-sentence-manager{--card-background-color:#1c1e26;--primary-backgrou
         unmatched_slots: {},
       }]};
     }
-    if (t.includes('movie')) return {results: [{match: true, source: 'custom', file: 'custom_sentences/en/ha_sentence_manager.yaml', sentence_template: 'Turn on movie mode', intent: {name: 'MovieModeScene'}, slots: {}, targets: {}, unmatched_slots: {}}]};
+    if (t.includes('movie')) return {results: [{match: true, source: 'custom', file: 'custom_sentences/en/ha_sentence_manager_MovieModeScene.yaml', sentence_template: 'Turn on movie mode', intent: {name: 'MovieModeScene'}, slots: {}, targets: {}, unmatched_slots: {}}]};
     return {results: [null]};
   };
 

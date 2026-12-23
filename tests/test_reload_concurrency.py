@@ -223,7 +223,7 @@ async def run_scenario(kind, storage_module, ws, integration):
                     require(len(final_rows) == 1 and final_rows[0]["id"] == BASE_ID,
                             "original metadata ID must survive")
                 elif kind == "last_delete_create":
-                    require(old_conn.result == {"ok": True} and new_conn.error is None,
+                    require(old_conn.result == {"ok": True, "undo": True} and new_conn.error is None,
                             "delete then create should finish successfully")
                     actual = {row["sentences"][0]: row["id"] for row in final_rows}
                     expected = {"new create": (new_conn.result or {}).get("id")}

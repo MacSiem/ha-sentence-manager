@@ -24,7 +24,7 @@ async function setup(t, stored = [], { language = 'en' } = {}) {
   window.scrollTo = () => {};
   window.confirm = () => true;
   window.eval(source);
-  const server = { items: [], sent: [], fault: null, serial: 0, gate: null };
+  const server = { items: [], sent: [], fault: null, serial: 0, gate: null, undo: true, kept: true };
   const put = item => { server.serial++; server.items.push({ ...plain(item), id: `id-${server.serial}`, revision: `r${server.serial}` }); };
   stored.forEach(put);
   const connection = { connected: true, addEventListener() {}, removeEventListener() {} };
@@ -41,12 +41,16 @@ async function setup(t, stored = [], { language = 'en' } = {}) {
       if (fault && !fault.saved) throw fault.error;
       let result = { ok: true };
       if (command === 'list') result = plain(server.items);
-      if (command === 'create') put(data);
+      if (command === 'create') {
+        const { undo_of, ...fields } = data;
+        put(fields);
+        result = { id: `id-${server.serial}`, ...(undo_of ? { restored: server.kept } : {}) };
+      }
       if (command === 'update' || command === 'delete') {
         const index = server.items.findIndex(item => item.id === data.sentence_id);
         if (index < 0) result = { ok: false };
         else if (server.items[index].revision !== data.revision) throw { code: 'conflict', message: RAW };
-        else if (command === 'delete') server.items.splice(index, 1);
+        else if (command === 'delete') { server.items.splice(index, 1); if (server.undo) result = { ok: true, undo: true }; }
         else Object.assign(server.items[index], data.patch, { revision: `r${++server.serial}x` });
       }
       if (fault) throw fault.error;
@@ -607,6 +611,39 @@ for (const first of ['import', 'import to editor']) for (const who of ['account'
     assert.match(f.notices[0][0], /Confirmed as saved: \d of 6\. Only an administrator can finish it\./);
   }
 });
+
+// ---- everything saved, but the account may no longer reload Assist
+for (const [language, text] of [
+  ['en', 'The import is complete. Confirmed as saved: 6 of 6. Ask an administrator to reload the sentences in Assist.'],
+  ['pl', 'Import zakończony. Potwierdzono zapis 6 z 6. Poproś administratora o przeładowanie zdań w Assist.']])
+  test(`a household member is not told to reload Assist after a complete import (${language})`, async t => {
+    const f = await setup(t, [], { language });
+    f.card.hass = { ...f.hass, user: { id: 'admin', is_admin: false } };
+    await wait(5);
+    f.card._stoppedImport = { user: 'admin', connection: f.hass.connection, result: { created: 6, total: 6, lost: false } };
+    await f.card._showStoppedImport();
+    assert.equal(f.notices.length, 1);
+    assert.equal(f.notices[0][0], text);
+    assert.equal(f.count('reload'), 0);
+  });
+
+// ---- Undo says when it could not bring back the fields added to the file by hand
+for (const [index, language] of ['en', 'pl'].entries()) for (const [name, server, whole] of [
+  ['the integration kept the entry', { undo: true, kept: true }, true],
+  ['the integration was reloaded meanwhile', { undo: true, kept: false }, false],
+  ['an integration that does not keep it', { undo: false }, false]])
+  test(`Undo, ${name} (${language})`, async t => {
+    const f = await setup(t, [entry()], { language });
+    Object.assign(f.server, server);
+    await f.card.deleteSentence('id-1');
+    await f.card.undoSentenceDelete();
+    assert.equal(f.server.sent.find(item => item.command === 'create').undo_of, server.undo ? 'id-1' : undefined);
+    const [text, type] = f.notices.at(-1);
+    assert.match(text, [/^Sentence restored\./, /^Zdanie przywrócone\./][index]);
+    assert.equal(/added to the file by hand, have to be added again|dopisane ręcznie w pliku, trzeba dodać ponownie/.test(text), !whole);
+    assert.equal(type, 'success');
+    assert.deepEqual(f.content(), [entry()]);
+  });
 
 // ---- a lost reply with other entries in the same file: their revision changes too
 for (const [index, language] of ['en', 'pl'].entries()) for (const answer of ['conflict', 'not found']) test(`a deletion whose reply got lost, then ${answer} (${language})`, async t => {

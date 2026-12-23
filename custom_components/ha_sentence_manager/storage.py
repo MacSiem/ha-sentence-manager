@@ -59,6 +59,8 @@ _LOGGER = logging.getLogger(__name__)
 
 _META_FILE_PREFIX = "."
 _ANY_REVISION = object()
+# Deleted entries kept in memory for Undo, which the card offers for 30 seconds.
+_MAX_DELETED = 20
 
 
 class SentenceConflictError(RuntimeError):
@@ -306,6 +308,8 @@ class SentenceStorage:
         # Path -> version of the broken file already reported in the log. Kept in
         # the domain bucket so that a reload of the entry does not report it again.
         self._reported: dict[str, str] = bucket.setdefault("_storage_reported", {})
+        # ID -> deleted entry as it was in the file, with fields the card does not know.
+        self._deleted: dict[str, dict[str, Any]] = {}
 
     # ---------------------------------------------------------------- public
 
@@ -368,12 +372,17 @@ class SentenceStorage:
     async def create(
         self, payload: dict[str, Any], *, context: Context | None = None
     ) -> str:
-        """Append a new sentence entry and return its generated id."""
+        """Append a new sentence entry and return its generated id.
+
+        ``undo_of`` is the ID of an entry deleted a moment ago: that entry is
+        saved again as it was in the file, with the fields added by hand.
+        """
         language = str(payload["language"]).strip()
         intent = str(payload["intent"]).strip()
         sentences = list(payload["sentences"])
         slots = dict(payload.get("slots") or {})
         response = str(payload.get("response") or "")
+        undo_of = payload.get("undo_of")
         if not language or not intent or not sentences:
             raise InvalidEntryError("language, intent, and non-empty sentences are required")
 
@@ -386,9 +395,16 @@ class SentenceStorage:
             slots,
             response,
             sentence_id,
+            undo_of,
         )
         self._notify("create", sentence_id, context)
         return sentence_id
+
+    def can_restore(self, sentence_id: str, language: str, intent: str) -> bool:
+        """True while the deleted entry can be saved again with all its fields."""
+        return sentence_id in self._deleted and self._parse_id(sentence_id)[:2] == (
+            language.strip(), intent.strip()
+        )
 
     async def update(
         self,
@@ -424,7 +440,7 @@ class SentenceStorage:
     async def delete(
         self, sentence_id: str, revision: str, *, context: Context | None = None
     ) -> bool:
-        """Remove an entry; drop the file (and sidecar) if it ends up empty."""
+        """Remove an entry; drop the file (and sidecar) if nothing else is in it."""
         parsed = self._parse_id(sentence_id)
         if parsed is None:
             return False
@@ -986,6 +1002,7 @@ class SentenceStorage:
         slots: dict[str, Any],
         response: str,
         sentence_id: str,
+        undo_of: str | None = None,
     ) -> None:
         sentences = validate_sentence_templates(sentences)
         path = self._path_for(language, intent)
@@ -1007,8 +1024,13 @@ class SentenceStorage:
         if response:
             entry["response"] = response
         self._refuse_unusable_text(entry)
+        restored = undo_of is not None and self.can_restore(undo_of, language, intent)
+        if restored:
+            entry = self._deleted[undo_of]
         data.append(entry)
         self._commit(path, loaded, revision, meta_path, ids + [sentence_id], data, ids, previous_fingerprints)
+        if restored:
+            del self._deleted[undo_of]
 
     @_serialized_io
     def _update_sync(
@@ -1081,22 +1103,23 @@ class SentenceStorage:
 
         new_data: list[Any] = []
         new_ids: list[str] = []
-        removed = False
+        removed = None
         for idx, entry in enumerate(data):
             if aligned[idx] == sentence_id:
-                removed = True
+                removed = entry
                 continue
             new_data.append(entry)
             new_ids.append(aligned[idx])
-        if not removed:
+        if removed is None:
             return False
 
-        if new_data:
+        if new_data or set(intents[key]) - {"data"}:
             intents[key]["data"] = new_data
         else:
             # Last entry for this intent removed.
             intents.pop(key, None)
-        if intents:
+        # Lists, expansion rules and other keys written by hand stay in the file.
+        if intents or set(loaded) - {"language", "intents"}:
             self._commit(path, loaded, revision, meta_path, new_ids, new_data, aligned, previous_fingerprints)
         else:
             self._prepare_metadata(meta_path, new_ids, new_data, aligned, previous_fingerprints)
@@ -1105,4 +1128,7 @@ class SentenceStorage:
             os.remove(path)
         if not new_data:
             self._remove_if_exists(meta_path)
+        self._deleted[sentence_id] = removed
+        while len(self._deleted) > _MAX_DELETED:
+            del self._deleted[next(iter(self._deleted))]
         return True

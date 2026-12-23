@@ -32,6 +32,15 @@ def _texts(node, path=""):
         yield path, node
 
 
+class SlotDescriptionTests(unittest.TestCase):
+    def test_create_sentence_names_every_kind_of_slot_value(self) -> None:
+        for language, words in {"en": ("text", "number", "list"), "pl": ("tekst", "liczba", "lista")}.items():
+            data = json.loads((ROOT / "translations" / f"{language}.json").read_text("utf-8"))
+            text = data["services"]["create_sentence"]["fields"]["slots"]["description"]
+            for word in words:
+                self.assertIn(word, text)
+
+
 class TranslationPlaceholderTests(unittest.TestCase):
     def setUp(self) -> None:
         self.texts = {

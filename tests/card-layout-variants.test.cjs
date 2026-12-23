@@ -243,6 +243,8 @@ test('state colours: red only for validation errors, neutral without validation 
   await flush();
   assert.equal(small(missing).dataset.state, 'idle');
   assert.equal(text(small(missing).querySelector('.hat-l-value')), 'Not set up');
+  // Two short words: one long word was cut off on a 170 px card and could not wrap.
+  assert.match(source, /notSetUp: 'Nie ustawiono'/);
   assert.equal(small(missing).querySelector('.sm-v-short ha-icon').getAttribute('icon'), 'mdi:text-box-outline', 'not set up: the tool icon next to the dash');
   assert.equal(label(small(missing)), 'Sentences: the Sentence Manager integration is not set up');
 });
@@ -277,9 +279,19 @@ test('compact shows the parts on their own line; narrow sizes show the number wi
   assert.equal(label(small(card)), 'Voice: 12 sentences, 2 validation errors, changed 11:55', 'the custom name leads the spoken label');
   const css = card.shadowRoot.querySelector('style').textContent;
   assert.match(css, /@container \(max-width:212px\)\{\.hat-l\[data-variant=compact\] \.sm-name-extra\{display:none\}\.sm-name-extra\+\.hat-l-line\{grid-column:1\/-1\}\}/);
+  assert.match(css, /@container \(max-width:212px\)\{\.hat-l\[data-variant=compact\] \.hat-l-line\{white-space:normal;/, 'a text value wraps instead of being cut off');
   const extra = config => small(mount(smallHass(contract({ errors: '0', problem: 'off' })).hass, config)).querySelector('.sm-name-extra');
   assert.equal(extra({ variant: 'compact', name: 'Voice' }), null, 'a name the user chose stays');
   assert.equal(text(extra({ variant: 'compact' })), 'Sentences', '"12 sentences" is enough on a narrow compact card');
+  for (const language of ['en', 'pl']) for (const [state, values, expected] of [
+    ['files with errors and no count', contract({ errors: '2', problem: 'on', count: 'unavailable' }), { en: 'No data', pl: 'Brak danych' }],
+    ['not set up', { states: {}, entities: {} }, { en: 'Not set up', pl: 'Nie ustawiono' }]]) {
+    const at = config => small(mount({ ...smallHass(values).hass, language, locale: { language } }, config));
+    const card = at({ variant: 'compact' });
+    assert.equal(text(card.querySelector('.hat-l-value')), expected[language], `${state}, ${language}`);
+    assert.ok(card.querySelector('.hat-l-name.sm-name-extra'), `${state}, ${language}: the default name gives way`);
+    assert.equal(at({ variant: 'compact', name: 'Voice' }).querySelector('.sm-name-extra'), null, 'a name the user chose stays');
+  }
   assert.match(css, /@container \(max-width:140px\)\{\.hat-l-line \.hat-l-value\{display:none\}\.sm-v-short\{display:inline-flex\}\}/);
   assert.match(css, /@container \(max-width:90px\)\{\.sm-v-short ha-icon\{display:inline-flex\}\}/);
   // Narrow value like Automation Analyzer: icon and number in the state colour;

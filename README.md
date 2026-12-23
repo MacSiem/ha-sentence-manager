@@ -1,11 +1,11 @@
 # HA Sentence Manager
 
-![Sentence Manager — Assist sentences in one place](banner.png)
+![Sentence Manager — your Assist sentences in one place](banner.png)
 
 
 <!-- marketing-gallery -->
 <p align="center">
-  <a href="docs/screenshots/marketing/showcase-01.jpg"><img src="docs/screenshots/marketing/showcase-01-800.jpg" alt="Every Assist sentence in one place" width="400"></a>
+  <a href="docs/screenshots/marketing/showcase-01.jpg"><img src="docs/screenshots/marketing/showcase-01-800.jpg" alt="Your Assist sentences in one place" width="400"></a>
   <a href="docs/screenshots/marketing/showcase-02.jpg"><img src="docs/screenshots/marketing/showcase-02-800.jpg" alt="Test a phrase safely" width="400"></a><br>
   <a href="docs/screenshots/marketing/showcase-03.jpg"><img src="docs/screenshots/marketing/showcase-03-800.jpg" alt="Your custom sentences" width="400"></a>
   <a href="docs/screenshots/marketing/showcase-04.jpg"><img src="docs/screenshots/marketing/showcase-04-800.jpg" alt="From phrase to action" width="400"></a>
@@ -101,7 +101,7 @@ Without `variant` the card is the full Sentence Manager described below, exactly
 |---|---|---|
 | `button` | 6 × 1 (min 3 columns) | Icon, name and the number of sentences; the validation result and the last change when there is room; a round reload button for administrators |
 | `tile` | 6 × 1 (min 3 columns, up to 2 rows) | Icon, name, the number of sentences, the validation result and the time of the last change |
-| `compact` | 12 columns, height to fit (min 2 rows) | Name, the number of sentences, a summary line and the reload action |
+| `compact` | 12 columns, height to fit (min 2 rows) | Name, the number of sentences, a summary line and the reload action. On a narrow card (about half the width of a phone) only the number of sentences (or **No data** / **Not set up**), without the name; a name you set yourself stays |
 | `full` | 12 columns | The full Sentence Manager |
 
 The value is the number of saved sentence entries, the same rows as on the Sentences tab; one entry can hold several phrases. Validation errors are shown as a separate part, for example `12 sentences · 2 validation errors`, and are never added to the number of sentences. The colour is red only when Assist cannot load a saved sentence or file, green when the saved sentences were checked without errors, and neutral when the validation sensors are not available. On very narrow cards (3 columns) only the number and a state icon are shown; the full breakdown is always in the tooltip and the screen reader label.
@@ -153,7 +153,7 @@ Layout options (all optional, also in the visual editor):
 |---|---|
 | **HA Sentences** (default) | Reads everything persisted via the integration and groups it by intent and by a guessed category (Lighting, Climate, Media, Covers, Security, Scenes, Other). |
 | **Editor** | Form to create or edit a sentence: trigger phrase, intent name, slots, HA response key, with quick-fill templates (Lights, Climate, Media, Covers, Locks, Scenes). |
-| **Sentences** | Searchable flat list of every persisted entry with Edit/Delete actions. After a deletion, **Undo** restores the entry for 30 seconds. |
+| **Sentences** | Searchable flat list of every persisted entry with Edit/Delete actions. After a deletion, **Undo** restores the whole entry for 30 seconds, also the fields you added to it in the file by hand. |
 | **Test** | Asks Home Assistant's built-in Assist debug command (`conversation/agent/homeassistant/debug`) what the typed phrase matches: intent, slots, target entities, the matched sentence template and whether it is a built-in sentence, a custom sentence (with its file) or an automation sentence trigger. Nothing is executed: lights, locks and automations stay untouched. |
 | **Import/Export** | Exports the currently loaded sentences as a YAML text block, or bulk-imports pasted YAML (each parsed row is created individually through the same admin-only `create` command as the Editor tab). |
 | **Custom Actions** | A reference table of built-in HA Assist intents plus a form that generates automation YAML with one or two sentence triggers. Paste the result into the YAML editor of a new HA automation. A service is required; an entity target is optional. Generation and clipboard copying stay in the browser and never call a service or save an automation. Draft edits invalidate the old generated output. |
@@ -166,7 +166,7 @@ All services are administrator-only when a user calls them (an inactive or non-a
 
 | Service | Description |
 |---|---|
-| `ha_sentence_manager.create_sentence` | Saves a new entry from `language`, `intent`, `sentences` and optional `slots` and `response`. Returns `{id}` when called with `response_variable`. |
+| `ha_sentence_manager.create_sentence` | Saves a new entry from `language`, `intent`, `sentences` and optional `slots` (text, numbers or lists) and `response`. Returns `{id}` when called with `response_variable`. |
 | `ha_sentence_manager.update_sentence` | Replaces `sentences`, `slots` and/or `response` of `sentence_id`. The language and intent stay the same. Optional `revision` (from `list_sentences`) rejects the change if the file changed since that read. |
 | `ha_sentence_manager.delete_sentence` | Deletes `sentence_id`; optional `revision` as above. |
 | `ha_sentence_manager.list_sentences` | Returns `{sentences: [...]}` with `id`, `language`, `intent`, `sentences`, `slots`, `response` and `revision` for each entry; optional `language` filter. Response only. Called from an automation or script (no user) it returns only `id`, `language`, `intent` and `revision`, without phrases, slots and responses. |
@@ -271,9 +271,9 @@ Consumed by the bundled card; useful if you're scripting against it directly.
 | Command | Access | Description |
 |---|---|---|
 | `ha_sentence_manager/list` | Administrators and accounts allowed by the read-access option | Returns every persisted sentence, each `{id, language, intent, sentences, slots, response}`. Includes a `revision` digest; optional `language` filter. |
-| `ha_sentence_manager/create` | Admin | Creates an entry from `{language, intent, sentences, slots, response}`, returns `{id}`. |
+| `ha_sentence_manager/create` | Admin | Creates an entry from `{language, intent, sentences, slots, response}`, returns `{id}`. With `undo_of` (the ID of an entry deleted a moment ago) the whole entry comes back as it was in the file; `restored` in the reply says whether it did. |
 | `ha_sentence_manager/update` | Admin | Patches `sentences` / `slots` / `response` on `sentence_id` via `patch`, with the last-read `revision`; returns `{ok}`. A slot value sent as the text of the saved value keeps its saved type (`"50"` over a saved `50` stays `50`), because the card shows slots as text. |
-| `ha_sentence_manager/delete` | Admin | Removes `sentence_id` using the last-read `revision` (and its file, if it was the last entry); returns `{ok}`. |
+| `ha_sentence_manager/delete` | Admin | Removes `sentence_id` using the last-read `revision` (and its file, if nothing else is in it: lists, expansion rules and other keys written by hand stay); returns `{ok}`, with `undo: true` when the entry can be restored. |
 | `ha_sentence_manager/reload` | Admin | Calls `conversation.reload`; returns `{ok: true}` when the request completes without an exception, or a WebSocket error if it fails. This does not verify Assist recognition. |
 
 Create and update reject an empty or unparsable sentence template with the `invalid_payload` error code; the error carries `translation_key` (`blank_sentence` or `invalid_sentence_template`) and the offending sentence in `translation_placeholders`.
@@ -322,7 +322,7 @@ No. The bundled JS makes no `fetch`/`XMLHttpRequest`/external calls — everythi
 Two UI-only preferences: whether the tip banner has been dismissed, and whether the donation banner has been dismissed. Never for sentence data — that always lives in Home Assistant storage.
 
 **What if I tap Save or Delete twice?**
-One tap sends one request: Save, Delete, Import and Undo ignore a second tap while the first one is still running. After a deletion, **Undo** stays available for 30 seconds and saves the entry again with the same language, intent, sentences, slots and response (it gets a new ID). The offer ends when you switch account or lose administrator rights.
+One tap sends one request: Save, Delete, Import and Undo ignore a second tap while the first one is still running. After a deletion, **Undo** stays available for 30 seconds and saves the whole entry again, also the fields you added to it in the file by hand, such as `requires_context` (it gets a new ID and goes to the end of its list). If the integration was reloaded in the meantime, only the phrases, slots and response come back, and the card says so. The offer ends when you switch account or lose administrator rights.
 
 ## Changelog
 

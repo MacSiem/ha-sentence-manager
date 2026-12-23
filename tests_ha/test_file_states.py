@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
+import yaml
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
@@ -213,7 +214,7 @@ async def test_a_readable_file_takes_every_change_and_keeps_its_content(hass, se
     await action("update_sentence", sentence_id=created["id"], slots={"a": "c"})
     row = (await listed())[-1]
     assert (row["response"], row["slots"]) == ("x", {"a": "c"})
-    assert await ws("delete", sentence_id=created["id"], revision=row["revision"]) == {"ok": True}
+    assert await ws("delete", sentence_id=created["id"], revision=row["revision"]) == {"ok": True, "undo": True}
     last = await listed()
     assert [{**r, "revision": 0} for r in last] == [{**r, "revision": 0} for r in before]
     if state.startswith("entry of"):
@@ -272,7 +273,7 @@ async def test_an_intent_written_as_a_number_is_changed_in_place(hass, setup):
     await ws("create", language="en", intent="123", sentences=["two"])
     rows = [row for row in await ws("list") if row["intent"] == "123"]
     assert [row["sentences"] for row in rows] == [["one"], ["two"]]
-    assert await ws("delete", sentence_id=rows[0]["id"], revision=rows[0]["revision"]) == {"ok": True}
+    assert await ws("delete", sentence_id=rows[0]["id"], revision=rows[0]["revision"]) == {"ok": True, "undo": True}
     assert path.read_text().count("123") == 1
 
 
@@ -390,3 +391,94 @@ def test_every_reason_is_translated():
         texts = json.loads((Path(diagnostics.__file__).parent / "translations" / f"{language}.json").read_text())["exceptions"]
         assert "{file}" in texts["sentence_file_unreadable"]["message"]
         assert texts["sentence_files_failed"]["message"] and texts["reload_failed"]["message"]
+
+
+HAND_WRITTEN = """language: en
+lists:
+  colour:
+    values: [red, blue]
+expansion_rules:
+  please: "[please]"
+intents:
+  Bad:
+    data:
+    - sentences: ["paint it {colour}"]
+      slots: {level: 5, day: 2026-01-02}
+      response: painted
+      requires_context: {area: {slot: true}}
+      excludes_context: {domain: light}
+"""
+
+
+async def undo(ws, row, **data):
+    fields = {key: row[key] for key in ("language", "intent", "sentences", "slots", "response")}
+    return await ws("create", **{**fields, "undo_of": row["id"], **data})
+
+
+async def test_deleting_the_last_entry_keeps_the_rest_of_a_hand_written_file(hass, setup):
+    _, ws, _, _ = setup
+    path = folder(hass) / "ha_sentence_manager_Bad.yaml"
+    path.write_text(HAND_WRITTEN)
+    before = yaml.safe_load(HAND_WRITTEN)
+    row = next(row for row in await ws("list") if row["intent"] == "Bad")
+    assert await ws("delete", sentence_id=row["id"], revision=row["revision"]) == {"ok": True, "undo": True}
+    assert yaml.safe_load(path.read_text()) == {**before, "intents": {}}
+    assert not [row for row in await ws("list") if row["intent"] == "Bad"]
+    assert (await hass.data[DOMAIN]["storage"].validation_summary())["errors"] == 0
+    reply = await undo(ws, row)
+    assert reply["restored"] is True and reply["id"] != row["id"]
+    assert yaml.safe_load(path.read_text()) == before
+
+
+async def test_undo_restores_the_whole_entry_next_to_the_others(hass, setup):
+    _, ws, _, _ = setup
+    path = folder(hass) / "ha_sentence_manager_Bad.yaml"
+    path.write_text(HAND_WRITTEN + "    - sentences: [other]\n      requires_context: {a: b}\n")
+    before = yaml.safe_load(path.read_text())["intents"]["Bad"]["data"]
+    row = next(row for row in await ws("list") if row["intent"] == "Bad")
+    await ws("delete", sentence_id=row["id"], revision=row["revision"])
+    assert (await undo(ws, row))["restored"] is True
+    assert yaml.safe_load(path.read_text())["intents"]["Bad"]["data"] == [before[1], before[0]]
+    # The kept entry is used once: a second Undo saves only what it was given.
+    assert (await undo(ws, row))["restored"] is False
+
+
+async def test_keys_next_to_the_entries_of_an_intent_stay(hass, setup):
+    _, ws, _, _ = setup
+    path = folder(hass) / "ha_sentence_manager_Bad.yaml"
+    path.write_text("language: en\nintents:\n  Bad:\n    note: mine\n    data:\n    - sentences: [one]\n")
+    row = next(row for row in await ws("list") if row["intent"] == "Bad")
+    await ws("delete", sentence_id=row["id"], revision=row["revision"])
+    assert yaml.safe_load(path.read_text())["intents"] == {"Bad": {"note": "mine", "data": []}}
+
+
+async def test_the_last_entry_of_a_file_without_other_content_removes_the_file(hass, setup):
+    _, ws, _, ids = setup
+    row = next(row for row in await ws("list") if row["intent"] == "Bad")
+    await ws("delete", sentence_id=ids["Bad"], revision=row["revision"])
+    assert not list(folder(hass).glob("*Bad*")) + list(folder(hass).glob(".*Bad*"))
+
+
+async def test_undo_with_an_unknown_id_or_another_intent_says_so(hass, setup):
+    _, ws, _, ids = setup
+    row = next(row for row in await ws("list") if row["intent"] == "Bad")
+    await ws("delete", sentence_id=ids["Bad"], revision=row["revision"])
+    reply = await undo(ws, {**row, "id": "en:Bad:v2_00000000"})
+    assert reply["restored"] is False
+    reply = await undo(ws, {**row, "intent": "Good"})
+    assert reply["restored"] is False
+    assert (await ws("create", language="en", intent="New", sentences=["x"])).keys() == {"id"}
+    assert (await undo(ws, row, response=5))["code"] == "invalid_format"
+    # A refused or unrelated request does not use up the kept entry.
+    assert (await undo(ws, row))["restored"] is True
+
+
+async def test_only_the_last_deleted_entries_are_kept(hass, setup):
+    _, ws, _, _ = setup
+    storage = hass.data[DOMAIN]["storage"]
+    for number in range(25):
+        created = await ws("create", language="en", intent="Many", sentences=[f"n {number}"])
+        row = next(row for row in await ws("list") if row["id"] == created["id"])
+        await ws("delete", sentence_id=row["id"], revision=row["revision"])
+    assert len(storage._deleted) == 20
+    assert storage.can_restore(created["id"], "en", "Many")

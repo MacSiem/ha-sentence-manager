@@ -71,7 +71,7 @@
         },
         "slots": {
           "name": "Slots",
-          "description": "Fixed slot values as text, for example name: Living room lamp."
+          "description": "Fixed slot values, for example name: Living room lamp. A value can be text, a number or a list."
         },
         "response": {
           "name": "Response",

@@ -7,7 +7,7 @@ command (``list``) follows the entry options, and four commands are admin-only
 * ``ha_sentence_manager/list``    – list every persisted sentence (optional language filter)
 * ``ha_sentence_manager/create``  – add a new sentence for a (language, intent) pair
 * ``ha_sentence_manager/update``  – patch sentences / slots / response on an existing entry
-* ``ha_sentence_manager/delete``  – remove an entry (and its file if it ends up empty)
+* ``ha_sentence_manager/delete``  – remove an entry (and its file if nothing else is in it)
 * ``ha_sentence_manager/reload``  – ask the conversation integration to reload sentences
 
 The storage helper (``SentenceStorage``) is looked up from
@@ -279,7 +279,11 @@ SENTENCE_PATCH = vol.Schema(
 
 
 _CREATE_SCHEMA = vol.Schema(
-    {**SENTENCE_CREATE_FIELDS, vol.Optional("slots", default=dict): CARD_SLOTS_FIELD}
+    {
+        **SENTENCE_CREATE_FIELDS,
+        vol.Optional("slots", default=dict): CARD_SLOTS_FIELD,
+        vol.Optional("undo_of"): str,
+    }
 )
 
 
@@ -304,6 +308,8 @@ def _checked(
     {
         vol.Required("type"): "ha_sentence_manager/create",
         **dict.fromkeys(SENTENCE_CREATE_FIELDS, object),
+        # Undo in the card: the ID of the entry that was deleted.
+        vol.Optional("undo_of"): object,
     }
 )
 @websocket_api.require_admin
@@ -322,6 +328,9 @@ async def _ws_create(
         return
     if (storage := _storage(hass, connection, msg["id"])) is None:
         return
+    restored = "undo_of" in payload and storage.can_restore(
+        payload["undo_of"], payload["language"], payload["intent"]
+    )
     try:
         sentence_id = await storage.create(
             payload, context=connection.context(msg)
@@ -329,7 +338,11 @@ async def _ws_create(
     except Exception as err:  # noqa: BLE001
         _send_storage_error(connection, msg["id"], "create", err)
         return
-    connection.send_result(msg["id"], {"id": sentence_id})
+    result: dict[str, Any] = {"id": sentence_id}
+    if "undo_of" in payload:
+        # False: only the fields sent by the card were saved.
+        result["restored"] = restored
+    connection.send_result(msg["id"], result)
 
 
 @websocket_api.websocket_command(
@@ -381,7 +394,7 @@ async def _ws_delete(
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Delete an entry; the file is removed when it ends up empty."""
+    """Delete an entry; the file is removed when nothing else is in it."""
     if (storage := _storage(hass, connection, msg["id"])) is None:
         return
     try:
@@ -391,7 +404,8 @@ async def _ws_delete(
     except Exception as err:  # noqa: BLE001
         _send_storage_error(connection, msg["id"], "delete", err)
         return
-    connection.send_result(msg["id"], {"ok": ok})
+    # ``undo``: create takes the ID as ``undo_of`` and restores the whole entry.
+    connection.send_result(msg["id"], {"ok": ok, "undo": True} if ok else {"ok": ok})
 
 
 @websocket_api.websocket_command(

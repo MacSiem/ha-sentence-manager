@@ -2371,6 +2371,7 @@ const SM_SMALL_CSS = `:host{display:block;block-size:100%;font-family:var(--ha-f
 .sm-v-short{display:none;align-items:center;gap:2px;font-weight:600;color:color-mix(in srgb,var(--hat-l-state) 50%,var(--primary-text-color));--mdc-icon-size:16px}
 .hat-l[data-state=idle] .sm-v-short{color:var(--primary-text-color)}
 .sm-v-short ha-icon{display:none;color:var(--hat-l-state)}
+@container (max-width:212px){.hat-l[data-variant=compact] .hat-l-line{white-space:normal;line-height:16px}}
 @container (max-width:212px){.hat-l[data-variant=compact] .sm-name-extra{display:none}.sm-name-extra+.hat-l-line{grid-column:1/-1}}
 @container (max-width:140px){.hat-l-line .hat-l-value{display:none}.sm-v-short{display:inline-flex}}
 @container (max-width:90px){.sm-v-short ha-icon{display:inline-flex}}`;
@@ -2449,7 +2450,7 @@ const SM_WORDS = {
     sentences: n => smPlural(n, false, ['sentence', 'sentences']),
     errors: n => smPlural(n, false, ['validation error', 'validation errors']), problem: 'validation problem',
     valid: 'no validation errors', unchecked: 'validation not available', changed: 'changed' },
-  pl: { name: 'Zdania', loading: 'Wczytywanie…', notSetUp: 'Nieskonfigurowane', notSetUpSpoken: 'integracja Sentence Manager nie jest skonfigurowana',
+  pl: { name: 'Zdania', loading: 'Wczytywanie…', notSetUp: 'Nie ustawiono', notSetUpSpoken: 'integracja Sentence Manager nie jest skonfigurowana',
     noData: 'Brak danych', noDataSpoken: 'dane zdań są niedostępne',
     sentences: n => smPlural(n, true, ['zdanie', 'zdania', 'zdań']),
     errors: n => `${smPlural(n, true, ['błąd', 'błędy', 'błędów'])} walidacji`, problem: 'problem walidacji',
@@ -2505,8 +2506,8 @@ function smDecorateSmall(host, summary, name) {
     }));
   };
   const line = host.querySelector('.hat-l-line');
-  // "5 sentences" already says what "Sentences" does: a narrow compact card keeps the value whole.
-  if (line && !name && /^\d/.test(summary.short?.text || '')) host.querySelector('.hat-l-name')?.classList.add('sm-name-extra');
+  // On a narrow compact card the value ("5 sentences", "No data") stays whole instead of a cut-off default name.
+  if (line && !name) host.querySelector('.hat-l-name')?.classList.add('sm-name-extra');
   const secondary = line?.querySelector('.hat-l-secondary');
   if (secondary) { line.classList.add('sm-line'); fill(secondary, summary.parts); }
   fill(host.querySelector('.hat-l-summary'), summary.parts);
@@ -2563,6 +2564,17 @@ const SM_ACTIONS_CSS = `
 .sm-undo > span { flex:1 1 180px; min-width:0; }
 .sm-undo > button { min-height:40px; padding:6px 14px; border:0; border-radius:6px; background:var(--primary-color,#03a9f4); color:var(--text-primary-color,#fff); font:inherit; font-weight:600; cursor:pointer; }
 .sm-undo > button:disabled { opacity:.6; cursor:default; }
+/* 5.4.3: white on fixed colours reads the same in the light and dark theme. A confirmation lets clicks through. */
+:host .notification { top:20px; right:20px; box-sizing:border-box; display:flex; align-items:flex-start; gap:12px; max-width:min(480px,calc(100vw - 24px)); max-height:50vh; overflow:auto; border:1px solid rgba(255,255,255,.35); color:#fff; line-height:1.4; overflow-wrap:anywhere; }
+:host .notification > span { flex:1 1 auto; min-width:0; }
+:host .notification-success { background:#166534; pointer-events:none; }
+:host .notification-info { background:#1e40af; pointer-events:none; }
+:host .notification-error { background:#b91c1c; padding:4px 4px 4px 16px; }
+:host .notification-error > span { padding-block:10px; }
+:host .notification > button { flex:none; position:sticky; top:0; width:44px; height:44px; padding:0; border:0; border-radius:4px; background:#b91c1c; color:#fff; font:inherit; font-size:20px; line-height:1; cursor:pointer; }
+:host .notification > button:focus-visible { outline:2px solid #fff !important; outline-offset:-4px; }
+@media (max-width:520px) { :host .notification { top:12px; right:12px; } }
+@media (prefers-reduced-motion:reduce) { :host .notification { animation:none; } }
 /* end 5.4.2 actions */`;
 
 // HA_PANEL_TOOLBAR_START
@@ -4080,7 +4092,8 @@ class HASentenceManager extends HTMLElement {
     // Everything was saved before the interruption: there is nothing to import again.
     if (total && created === total) {
       this.showNotification((pl ? `Import zakończony. Potwierdzono zapis ${created} z ${total}.` : `The import is complete. Confirmed as saved: ${created} of ${total}.`)
-        + (reloaded ? '' : pl ? ' Przeładuj zdania w Assist.' : ' Reload the sentences in Assist.'), reloaded ? 'success' : 'error');
+        + (reloaded ? '' : !this._canManageSentences() ? pl ? ' Poproś administratora o przeładowanie zdań w Assist.' : ' Ask an administrator to reload the sentences in Assist.'
+          : pl ? ' Przeładuj zdania w Assist.' : ' Reload the sentences in Assist.'), reloaded ? 'success' : 'error');
       return;
     }
     const parts = [pl ? `Import przerwano. Potwierdzono zapis ${created} z ${total}.` : `The import was interrupted. Confirmed as saved: ${created} of ${total}.`];
@@ -4136,11 +4149,38 @@ class HASentenceManager extends HTMLElement {
   }
 
   showNotification(message, type = 'info') {
+    this._dropNotification();
+    const error = type === 'error';
     const notification = document.createElement('div');
     notification.className = `notification notification-${type}`;
-    notification.textContent = message;
+    notification.setAttribute('role', error ? 'alert' : 'status');
+    // Screen readers announce text that appears in an element already on the page.
     this.shadowRoot.appendChild(notification);
-    setTimeout(() => notification.remove(), 3000);
+    const text = document.createElement('span');
+    text.textContent = message;
+    notification.append(text);
+    if (error) {
+      const close = document.createElement('button');
+      close.type = 'button';
+      close.textContent = '×';
+      close.setAttribute('aria-label', this._lang === 'pl' ? 'Zamknij komunikat' : 'Close message');
+      close.addEventListener('click', () => this._dropNotification());
+      notification.append(close);
+    }
+    // Time to read: about 12 characters a second.
+    const timer = setTimeout(() => this._dropNotification(), Math.max(error ? 12000 : 4000, String(message).length * 80));
+    this._notification = { notification, timer };
+  }
+
+  _dropNotification() {
+    if (!this._notification) return;
+    const { notification, timer } = this._notification;
+    this._notification = null;
+    clearTimeout(timer);
+    // Closing with the keyboard keeps the focus in the card.
+    const focused = notification.contains(this.shadowRoot?.activeElement ?? null);
+    notification.remove();
+    if (focused) this.shadowRoot.querySelector('.tab-btn.active')?.focus({ preventScroll: true });
   }
 
   async saveSentence() {
@@ -4424,6 +4464,8 @@ class HASentenceManager extends HTMLElement {
     try {
       const res = await this._apiDelete(sentence.id, sentence.revision);
       if (res && res.ok === false) throw { code: 'not_found' };
+      // The integration keeps the whole entry, also the fields added to the file by hand.
+      if (res?.undo) restore.undo_of = sentence.id;
     } catch (e) {
       if (this._disconnectPending || epoch !== this._dataEpoch) return;
       console.warn('[ha-sentence-manager] deleteSentence failed', _errorCode(e));
@@ -4455,8 +4497,8 @@ class HASentenceManager extends HTMLElement {
       reloaded ? 'success' : 'error');
   }
 
-  // Undo for 30 seconds after a deletion (5.4.2). The entry is saved again
-  // with the same language, intent, sentences, slots and response. The offer
+  // Undo for 30 seconds after a deletion (5.4.2). The entry is saved again as it
+  // was in the file, also with the fields the card does not show (5.4.3). The offer
   // belongs to this card session: it ends on an account or role change and on
   // disconnect, and one tap sends one request.
   _offerSentenceUndo(restore, epoch) {
@@ -4502,8 +4544,10 @@ class HASentenceManager extends HTMLElement {
     const button = undo.bar.querySelector('button');
     if (button) button.disabled = true;
     const epoch = this._dataEpoch;
+    let whole = false;
     try {
-      await this._apiCreateOnce({ ...undo.restore, sentences: undo.restore.sentences.slice(), slots: { ...undo.restore.slots } });
+      const result = await this._apiCreateOnce({ ...undo.restore, sentences: undo.restore.sentences.slice(), slots: { ...undo.restore.slots } });
+      whole = !!undo.restore.undo_of && result?.restored !== false;
     } catch (e) {
       if (this._disconnectPending || epoch !== this._dataEpoch) return;
       undo.busy = false;
@@ -4518,9 +4562,13 @@ class HASentenceManager extends HTMLElement {
     if (this._disconnectPending || epoch !== this._dataEpoch) return;
     const reloaded = await this._apiReload();
     if (this._disconnectPending || epoch !== this._dataEpoch) return;
-    this.showNotification(this._lang === 'pl'
+    const pl = this._lang === 'pl';
+    const fields = whole ? '' : pl
+      ? ' Przywrócono frazy, zmienne i odpowiedź. Inne pola, dopisane ręcznie w pliku, trzeba dodać ponownie.'
+      : ' The phrases, slots and response are back. Other fields, added to the file by hand, have to be added again.';
+    this.showNotification((pl
       ? (reloaded ? 'Zdanie przywrócone.' : 'Zdanie przywrócone, ale nie potwierdzono przeładowania HA.')
-      : (reloaded ? 'Sentence restored.' : 'Sentence restored, but HA reload is unconfirmed.'),
+      : (reloaded ? 'Sentence restored.' : 'Sentence restored, but HA reload is unconfirmed.')) + fields,
       reloaded ? 'success' : 'error');
   }
 
@@ -6885,6 +6933,7 @@ ${_RESPONSIVE_CONTROL_CSS}${SM_TAB_ROWS_CSS}${SM_ACTIONS_CSS}
     // A role change on the same account keeps its readable sentence list;
     // an account change or disconnect drops every response and draft.
     if (!keepPublicReads) {
+      this._dropNotification();
       this.sentences = [];
       this._sentencesLoaded = false;
       this._haSentences = null;
