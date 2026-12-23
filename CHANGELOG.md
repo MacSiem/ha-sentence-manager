@@ -18,7 +18,7 @@
 - An empty sentence file, or one with an empty `intents:` or `data:`, takes new entries instead of failing.
 - When saving, deleting, importing or loading the list fails, the card gives the reason in English or Polish instead of the server's English text or an error number. After a lost connection it says that the change may have been saved, and trying again also reloads Assist when the change is already there. When a saved entry changed meanwhile, the card refreshes the list itself and says that you can just try again.
 - When **Reload sentences** on a small card fails, one message says why.
-- On the small card sizes, a validation error now also tints the card background red, and the error text is easier to read in the light and dark theme. Compact cards keep the same height for administrators and household members, and show the full text of a cut-off line when you point at it.
+- On the small card sizes, a validation error now also tints the card background red, and the error text is easier to read in the light and dark theme. Compact cards keep the same height for administrators and household members, and show the full text of a cut-off line when you point at it. On a narrow compact card, such as half the width of a phone, the number of sentences is shown whole instead of a cut-off name next to it.
 
 ## 5.4.2 (2026-12-20)
 

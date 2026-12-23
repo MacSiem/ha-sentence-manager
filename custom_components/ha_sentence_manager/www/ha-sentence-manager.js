@@ -2371,6 +2371,7 @@ const SM_SMALL_CSS = `:host{display:block;block-size:100%;font-family:var(--ha-f
 .sm-v-short{display:none;align-items:center;gap:2px;font-weight:600;color:color-mix(in srgb,var(--hat-l-state) 50%,var(--primary-text-color));--mdc-icon-size:16px}
 .hat-l[data-state=idle] .sm-v-short{color:var(--primary-text-color)}
 .sm-v-short ha-icon{display:none;color:var(--hat-l-state)}
+@container (max-width:212px){.hat-l[data-variant=compact] .sm-name-extra{display:none}.sm-name-extra+.hat-l-line{grid-column:1/-1}}
 @container (max-width:140px){.hat-l-line .hat-l-value{display:none}.sm-v-short{display:inline-flex}}
 @container (max-width:90px){.sm-v-short ha-icon{display:inline-flex}}`;
 const smLanguage = hass => String(hass?.language || hass?.locale?.language || '').startsWith('pl') ? 'pl' : 'en';
@@ -2504,6 +2505,8 @@ function smDecorateSmall(host, summary, name) {
     }));
   };
   const line = host.querySelector('.hat-l-line');
+  // "5 sentences" already says what "Sentences" does: a narrow compact card keeps the value whole.
+  if (line && !name && /^\d/.test(summary.short?.text || '')) host.querySelector('.hat-l-name')?.classList.add('sm-name-extra');
   const secondary = line?.querySelector('.hat-l-secondary');
   if (secondary) { line.classList.add('sm-line'); fill(secondary, summary.parts); }
   fill(host.querySelector('.hat-l-summary'), summary.parts);

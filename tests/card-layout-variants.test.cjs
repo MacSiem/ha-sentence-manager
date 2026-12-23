@@ -276,6 +276,10 @@ test('compact shows the parts on their own line; narrow sizes show the number wi
   assert.deepEqual(parts(card.shadowRoot.querySelector('.hat-l-summary')), ['2 validation errors', 'changed 11:55']);
   assert.equal(label(small(card)), 'Voice: 12 sentences, 2 validation errors, changed 11:55', 'the custom name leads the spoken label');
   const css = card.shadowRoot.querySelector('style').textContent;
+  assert.match(css, /@container \(max-width:212px\)\{\.hat-l\[data-variant=compact\] \.sm-name-extra\{display:none\}\.sm-name-extra\+\.hat-l-line\{grid-column:1\/-1\}\}/);
+  const extra = config => small(mount(smallHass(contract({ errors: '0', problem: 'off' })).hass, config)).querySelector('.sm-name-extra');
+  assert.equal(extra({ variant: 'compact', name: 'Voice' }), null, 'a name the user chose stays');
+  assert.equal(text(extra({ variant: 'compact' })), 'Sentences', '"12 sentences" is enough on a narrow compact card');
   assert.match(css, /@container \(max-width:140px\)\{\.hat-l-line \.hat-l-value\{display:none\}\.sm-v-short\{display:inline-flex\}\}/);
   assert.match(css, /@container \(max-width:90px\)\{\.sm-v-short ha-icon\{display:inline-flex\}\}/);
   // Narrow value like Automation Analyzer: icon and number in the state colour;
