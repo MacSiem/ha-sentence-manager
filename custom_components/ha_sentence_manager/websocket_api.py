@@ -17,6 +17,7 @@ stateless and safe to register at integration setup.
 
 from __future__ import annotations
 
+from functools import partial
 import json
 import logging
 from typing import TYPE_CHECKING, Any
@@ -164,12 +165,12 @@ SENTENCES_FIELD = vol.All(
 )
 
 
-def _slot_value(value: Any) -> Any:
+def _slot_value(value: Any, *, from_card: bool = False) -> Any:
     """Accept text, or the JSON values a hand-edited file may hold, within one limit."""
     if not isinstance(value, (str, bool, int, float, list, tuple, dict, type(None))):
         raise vol.Invalid("expected str")
     try:
-        plain = plain_slot_value(value)
+        plain = plain_slot_value(value, from_card=from_card)
     except ValueError as err:
         raise vol.Invalid(str(err)) from err
     size = len(plain) if isinstance(plain, str) else len(json.dumps(plain, ensure_ascii=False))
@@ -180,15 +181,21 @@ def _slot_value(value: Any) -> Any:
     return plain
 
 
-SLOTS_FIELD = vol.All(
-    {
-        vol.All(str, vol.Length(
-            max=MAX_SLOT_NAME_LENGTH,
-            msg=f"a slot name can be at most {MAX_SLOT_NAME_LENGTH} characters long",
-        )): _slot_value,
-    },
-    vol.Length(max=MAX_SLOTS, msg=f"at most {MAX_SLOTS} slots per entry"),
-)
+def _slots_field(slot_value: Any) -> Any:
+    return vol.All(
+        {
+            vol.All(str, vol.Length(
+                max=MAX_SLOT_NAME_LENGTH,
+                msg=f"a slot name can be at most {MAX_SLOT_NAME_LENGTH} characters long",
+            )): slot_value,
+        },
+        vol.Length(max=MAX_SLOTS, msg=f"at most {MAX_SLOTS} slots per entry"),
+    )
+
+
+SLOTS_FIELD = _slots_field(_slot_value)
+# A browser writes a large float such as 1e16 as a whole number.
+CARD_SLOTS_FIELD = _slots_field(partial(_slot_value, from_card=True))
 RESPONSE_FIELD = vol.All(str, vol.Length(
     max=MAX_RESPONSE_LENGTH,
     msg=f"a response can be at most {MAX_RESPONSE_LENGTH} characters long",
@@ -220,17 +227,37 @@ def _none_or(field: Any) -> Any:
 SENTENCE_PATCH = vol.Schema(
     {
         vol.Optional("sentences"): SENTENCES_FIELD,
-        vol.Optional("slots"): _none_or(SLOTS_FIELD),
+        vol.Optional("slots"): _none_or(CARD_SLOTS_FIELD),
         vol.Optional("response"): _none_or(RESPONSE_FIELD),
     },
     extra=vol.ALLOW_EXTRA,
 )
 
 
+_CREATE_SCHEMA = vol.Schema(
+    {**SENTENCE_CREATE_FIELDS, vol.Optional("slots", default=dict): CARD_SLOTS_FIELD}
+)
+
+
+def _checked(
+    connection: websocket_api.ActiveConnection, msg_id: int, schema: vol.Schema, data: Any
+) -> Any:
+    """Return the checked data, or report ``invalid_format`` and return ``None``.
+
+    Home Assistant logs the value its own command schema refuses, which here
+    would be a sentence, so the commands leave these fields to this check.
+    """
+    try:
+        return schema(data)
+    except vol.Invalid as err:
+        connection.send_error(msg_id, websocket_api.ERR_INVALID_FORMAT, str(err))
+        return None
+
+
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "ha_sentence_manager/create",
-        **SENTENCE_CREATE_FIELDS,
+        **dict.fromkeys(SENTENCE_CREATE_FIELDS, object),
     }
 )
 @websocket_api.require_admin
@@ -241,13 +268,12 @@ async def _ws_create(
     msg: dict[str, Any],
 ) -> None:
     """Create a new sentence entry and return its generated id."""
-    payload = {
-        "language": msg["language"],
-        "intent": msg["intent"],
-        "sentences": msg["sentences"],
-        "slots": msg.get("slots") or {},
-        "response": msg.get("response") or "",
-    }
+    payload = _checked(
+        connection, msg["id"], _CREATE_SCHEMA,
+        {key: value for key, value in msg.items() if key not in ("id", "type")},
+    )
+    if payload is None:
+        return
     if (storage := _storage(hass, connection, msg["id"])) is None:
         return
     try:
@@ -268,7 +294,7 @@ async def _ws_create(
     {
         vol.Required("type"): "ha_sentence_manager/update",
         vol.Required("sentence_id"): str,
-        vol.Required("patch"): SENTENCE_PATCH,
+        vol.Required("patch"): object,
         vol.Required("revision"): str,
     }
 )
@@ -280,14 +306,18 @@ async def _ws_update(
     msg: dict[str, Any],
 ) -> None:
     """Patch sentences / slots / response on an existing entry."""
+    patch = _checked(connection, msg["id"], SENTENCE_PATCH, msg["patch"])
+    if patch is None:
+        return
     if (storage := _storage(hass, connection, msg["id"])) is None:
         return
     try:
         ok = await storage.update(
             msg["sentence_id"],
-            msg["patch"],
+            patch,
             msg["revision"],
             context=connection.context(msg),
+            keep_slot_types=True,
         )
     except SentenceConflictError as err:
         connection.send_error(msg["id"], "conflict", str(err))

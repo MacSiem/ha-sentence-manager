@@ -1,6 +1,6 @@
 {
   "version": "5.4.3",
-  "source_sha256": "4c5fc6f9b5260da3b14474c8d4d7157b44c03360cf4ee41badfca128ea07b1dd",
+  "source_sha256": "deb74e3f8a8706c3cf85d8cbd837b382217945c9a7130e4bfd9620d55518e2bf",
   "source_file": "custom_components/ha_sentence_manager/www/ha-sentence-manager.js",
   "fixture": "docs/screenshots/_harness.html",
   "synthetic": true,

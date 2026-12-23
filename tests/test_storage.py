@@ -20,16 +20,20 @@ Exercised behavior:
 
 from __future__ import annotations
 
+import datetime
 import importlib.util
 import concurrent.futures
 import threading
 import os
 import sys
 import tempfile
+import traceback
 import types
 import unittest
 from pathlib import Path
 from unittest import mock
+
+import yaml
 
 
 def _stub_homeassistant() -> None:
@@ -193,9 +197,61 @@ class SlotValueTests(unittest.TestCase):
             self.assertEqual(row["slot_values"], self.SLOTS)
             # The card's editor sends every slot back as the text it showed.
             patch = {"slots": {**row["slots"], "level": "60"}}
-            self.assertTrue(storage._update_sync("en", "X", row["id"], patch, row["revision"]))
+            self.assertTrue(storage._update_sync("en", "X", row["id"], patch, row["revision"], True))
             row = storage._list_all_sync("en")[0]
             self.assertEqual(row["slot_values"], {**self.SLOTS, "level": "60"})
+
+    def test_an_action_saves_exactly_what_it_was_given(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            storage = SentenceStorage(_FakeHass(folder))
+            storage._create_sync("en", "X", ["hi"], {"level": 50}, "", "en:X:v2_1")
+            row = storage._list_all_sync("en")[0]
+            storage._update_sync("en", "X", row["id"], {"slots": {"level": "50"}}, row["revision"])
+            row = storage._list_all_sync("en")[0]
+            self.assertEqual(row["slots"], {"level": "50"})
+            self.assertNotIn("slot_values", row)
+
+    def test_the_card_keeps_values_a_browser_cannot_hold(self) -> None:
+        saved = {"float": 1.0, "day": datetime.date(2026, 12, 23), "days": [datetime.date(2026, 12, 23)], "on": True, "big": 1e16}
+        with tempfile.TemporaryDirectory() as folder:
+            storage = SentenceStorage(_FakeHass(folder))
+            path = Path(folder) / "custom_sentences" / "en" / "ha_sentence_manager_X.yaml"
+            path.parent.mkdir(parents=True)
+            path.write_text(yaml.safe_dump({"language": "en", "intents": {"X": {"data": [{"sentences": ["hi"], "slots": saved}]}}}))
+            row = storage._list_all_sync("en")[0]
+            sent = {**row["slot_values"], "float": 1, "on": 1}
+            storage._update_sync("en", "X", row["id"], {"slots": sent}, row["revision"], True)
+            slots = yaml.safe_load(path.read_text())["intents"]["X"]["data"][0]["slots"]
+            self.assertEqual(slots, saved)
+            self.assertIs(type(slots["float"]), float)
+            self.assertIs(type(slots["on"]), int, "1 is not True")
+
+    def test_large_floats_of_a_browser_stay_numbers_and_nothing_is_rounded(self) -> None:
+        plain = storage_module.plain_slot_value
+        for sent in (10**16, -(10**16), 250000000000000000000, 9223372036854776000):
+            value = plain(sent, from_card=True)
+            self.assertIs(type(value), float)
+            self.assertEqual(value, float(sent))
+            self.assertEqual(plain(sent), str(sent), "an action saves such a whole number as text")
+        self.assertEqual(plain([{"a": 10**16}], from_card=True), [{"a": 1e16}])
+        self.assertEqual(plain(12345678901234567890, from_card=True), "12345678901234567890")
+        self.assertEqual(plain(10**400, from_card=True), str(10**400))
+        self.assertIs(type(plain(2**53 - 1, from_card=True)), int)
+
+    def test_the_depth_limit_is_the_same_for_reading_and_writing(self) -> None:
+        value: object = "x"
+        for _ in range(storage_module.MAX_SLOT_DEPTH):
+            value = [value]
+        storage_module.plain_slot_value(value)
+        with tempfile.TemporaryDirectory() as folder:
+            storage = SentenceStorage(_FakeHass(folder))
+            storage._create_sync("en", "X", ["hi"], {"a": value}, "", "en:X:v2_1")
+            row = storage._list_all_sync("en")[0]
+            self.assertEqual(row["slot_values"], {"a": value})
+            self.assertTrue(storage._update_sync("en", "X", row["id"], {"slots": {"a": value}}, row["revision"]))
+            row = storage._list_all_sync("en")[0]
+            with self.assertRaises(ValueError):
+                storage._update_sync("en", "X", row["id"], {"slots": {"a": [value]}}, row["revision"])
 
 
 class BrokenFileLogTests(unittest.TestCase):
@@ -223,6 +279,31 @@ class BrokenFileLogTests(unittest.TestCase):
                     self.assertEqual(warnings(broken + "\n# edited"), 1)
                     self.assertEqual(warnings("language: en\nintents: {}\n"), 0)
                     self.assertEqual(warnings(broken), 1)
+
+    def test_the_log_names_the_place_and_never_the_content(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "custom_sentences" / "en" / "ha_sentence_manager_X.yaml"
+            path.parent.mkdir(parents=True)
+            head = b"language: en\nintents:\n"
+            for broken, place in (
+                (b'  X: "secret 4711\n', "ScannerError at line 4, column 1"),
+                (b"  X: [secret 4711, }\n", "ParserError at line 3, column 20"),
+                (b"  X: *secret4711\n", "ComposerError at line 3, column 6"),
+                (b"  X: !secret4711 a\n", "ConstructorError at line 3, column 6"),
+                ("  X: é secret 4711 \x07\n".encode(), "ReaderError at line 3, column 20"),
+                (b"  X: \xc3\xa9 secret 4711 \xff\n", "ReaderError at line 3, column 20"),
+            ):
+                with self.subTest(broken=broken):
+                    path.write_bytes(head + broken)
+                    storage = SentenceStorage(_FakeHass(folder))
+                    with self.assertLogs(storage_module._LOGGER, "WARNING") as logs:
+                        storage._list_all_sync(None)
+                    text = "\n".join(logs.output)
+                    self.assertIn(f"{path}: {place}", text)
+                    self.assertNotIn("4711", text)
+                    with self.assertRaises(ValueError) as caught:
+                        storage._list_all_sync(None, True)
+                    self.assertNotIn("4711", "".join(traceback.format_exception(caught.exception)))
 
 
 class AlignedIdsTests(unittest.TestCase):

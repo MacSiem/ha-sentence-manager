@@ -1989,6 +1989,10 @@ function _parseYaml(source) {
   const lines = String(source).replace(/^\ufeff/, '').replace(/\r\n?/g, '\n').split('\n');
   let at = 0;
   let depth = 0;
+  // Older exports wrote slot names without quotes, so under `slots:` of the card's own
+  // custom_sentences format `on:` or `012:` is a name, not a typed value.
+  let cardFormat = false;
+  let textKeys = false;
   // YAML 1.1 readers break lines here, others do not: refuse instead of guessing.
   const odd = lines.findIndex(line => /[\u0085\u2028\u2029]/.test(line));
   if (odd >= 0) throw _yamlError(odd + 1);
@@ -2016,7 +2020,7 @@ function _parseYaml(source) {
     if (/^[[{#&*!|>%@`]/.test(text) || /^[-?]([ \t\n]|$)/.test(text)) return null;
     const colon = text.search(/:([ \t\n]|$)/);
     if (colon < 1 || /[ \t\n]#/.test(text.slice(0, colon))) return null;
-    if (!_yamlPlainKey(_yamlTrim(text.slice(0, colon)))) throw _yamlError(at + 1);
+    if (!textKeys && !_yamlPlainKey(_yamlTrim(text.slice(0, colon)))) throw _yamlError(at + 1);
     return { key: text.slice(0, colon).replace(/[ \t\n]+$/, ''), offset: colon + 1 };
   };
   const block = (header, min) => {
@@ -2133,8 +2137,12 @@ function _parseYaml(source) {
       if (!comment(rest)) { out[found.key] = scalar(rest.replace(/^[ \t\n]+/, ''), indent + 1); continue; }
       at++;
       const next = peek();
+      const outer = textKeys;
+      if (depth === 1 && found.key === 'custom_sentences') cardFormat = true;
+      textKeys = cardFormat && !outer && found.key === 'slots';
       if (next && next.indent === indent && /^-([ \t\n]|$)/.test(next.text)) out[found.key] = sequence(indent);
       else out[found.key] = next && next.indent > indent ? node(indent + 1) : new _YamlPlain('');
+      textKeys = outer;
     }
     const after = peek();
     if (after && after.indent > indent) throw _yamlError(at + 1);
@@ -2171,7 +2179,9 @@ function _entryFromYaml(item, ignored) {
     phrases.push(...item.sentences);
   }
   const sentences = phrases.map(text);
-  const language = text(item.language), intent = text(pick('intent')), response = text(pick('response'));
+  // Saved without the spaces around them, so compared without them too.
+  const [language, intent] = [item.language, pick('intent')].map(value => text(value)?.trim() ?? null);
+  const response = text(pick('response'));
   if (!sentences.length || [...sentences, language, intent, response].includes(null)) return null;
   const slots = pick('slots');
   if (!empty(slots) && !_isRecord(slots)) return null;
@@ -2194,6 +2204,18 @@ function _compareEntry(entry, stored) {
   if (saved.some(item => entry.sentences.every(phrase => item.sentences.includes(phrase)) &&
       (item.response || '') === entry.response && _sameSlots(item, entry.slots))) return 'same';
   return saved.some(item => entry.sentences.some(phrase => item.sentences.includes(phrase))) ? 'different' : 'new';
+}
+// The same for an entry of a pasted file: a saved entry that is an exact copy of another
+// entry of that file is not a changed version of this one.
+function _entryMatcher(stored, file) {
+  const copy = item => file.some(entry => entry && Array.isArray(item.sentences) && item.sentences.length === entry.sentences.length && _compareEntry(entry, [item]) === 'same');
+  let others = null;
+  return entry => {
+    const match = _compareEntry(entry, stored);
+    if (match !== 'different') return match;
+    if (!others) others = stored.filter(item => !copy(item));
+    return _compareEntry(entry, others);
+  };
 }
 
 // The integration rejects templates Assist could not load; show its reason.
@@ -3300,7 +3322,16 @@ class HASentenceManager extends HTMLElement {
     result.language = _yamlField(doc.language) || null;
     const ignored = new Set();
     for (const [intent, block] of Object.entries(_isRecord(doc.intents) ? doc.intents : {})) {
-      const data = _isRecord(block) && Array.isArray(block.data) ? block.data : [];
+      // Home Assistant wants a list under `data`. Entries placed right under the intent or
+      // under `data` without the list are still clear; anything else counts as one bad entry.
+      const read = value => Array.isArray(value) && value.some(_isRecord) ? value : _isRecord(value) && value.sentences !== undefined ? [value] : [null];
+      let data;
+      if (_isRecord(block)) {
+        const { data: rows, ...own } = block;
+        data = own.sentences !== undefined ? [own] : [];
+        if (Array.isArray(rows)) data = [...rows, ...data];
+        else if (!data.length || (rows !== undefined && _yamlText(rows) !== '')) data = [...read(rows), ...data];
+      } else data = read(block);
       result.intents[intent] = [];
       for (const item of data) {
         const entry = _isRecord(item) ? _entryFromYaml({ ...item, intent, language: doc.language }, ignored) : null;
@@ -3473,7 +3504,7 @@ class HASentenceManager extends HTMLElement {
     const record = value => !!value && typeof value === 'object' && !Array.isArray(value);
     const count = value => Number.isSafeInteger(value) && value >= 0;
     const states = ['success', 'partial', 'unconfirmed', 'error'];
-    const reasons = ['invalid_payload', 'conflict', 'create_failed', 'unauthorized', 'not_loaded', 'list_unavailable', 'unconfirmed'];
+    const reasons = ['invalid_payload', 'invalid_format', 'conflict', 'create_failed', 'unauthorized', 'not_loaded', 'list_unavailable', 'unconfirmed'];
     let imported = { available: false }, assist = { available: false };
     const input = this._importResult;
     if (this._canManageSentences() && record(input) && input.epoch === this._dataEpoch &&
@@ -3783,13 +3814,15 @@ class HASentenceManager extends HTMLElement {
       return { row: index + 1, entry: entry && { ...entry, intent: entry.intent || 'CustomIntent' } };
     });
     this._importResult = { epoch, language, status: 'not_checked', total: rows.length, created: 0, failed: [],
-      skipped: [], saved: [], ignored: [...ignored] };
+      skipped: [], saved: [], ignored: [...ignored], file: rows.map(row => row.entry) };
     await this._runSentenceImport(rows);
   }
 
   _importFailureReason(code) {
     const reasons = {
       invalid_payload: ['This entry is not valid. Check its phrases, intent and slots.', 'Ten wpis jest nieprawidłowy. Sprawdź frazy, intent i zmienne.'],
+      invalid_format: ['This entry is not valid or is too long. One entry can have up to 1000 phrases of 2000 characters, 100 slots (name up to 255, value up to 2000 characters) and a response of 10000 characters. Shorten or correct it and import it again.',
+        'Ten wpis jest nieprawidłowy albo za długi. Jeden wpis może mieć do 1000 fraz po 2000 znaków, 100 zmiennych (nazwa do 255, wartość do 2000 znaków) i odpowiedź do 10000 znaków. Skróć go lub popraw i zaimportuj ponownie.'],
       conflict: ['The stored sentence changed. Reload and review it.', 'Zapisane zdanie się zmieniło. Odśwież i sprawdź je.'],
       create_failed: ['The server could not save the sentence', 'Serwer nie mógł zapisać zdania'],
       unauthorized: ['Administrator access is required', 'Wymagane są uprawnienia administratora'],
@@ -3834,13 +3867,14 @@ class HASentenceManager extends HTMLElement {
       // Entries of this import are not the user's own changes: only an exact copy counts.
       const own = [...result.saved.map(item => item.entry), ...rows.filter(row => row.uncertain).map(row => payloadOf(row.entry))];
       const before = stored.filter(item => !own.some(payload => exact(item, payload)));
+      const matchOf = _entryMatcher(before, result.file);
       for (const row of rows) {
         if (!current()) return;
         if (!row.entry) { result.failed.push({ ...row, code: 'invalid_payload' }); continue; }
         const payload = payloadOf(row.entry);
         // The reply to an earlier attempt was lost, but the entry is saved.
         if (row.uncertain && stored.some(item => exact(item, payload))) { saved(row); continue; }
-        const match = result.saved.some(item => exact(item.entry, payload)) ? 'same' : _compareEntry(row.entry, before);
+        const match = result.saved.some(item => exact(item.entry, payload)) ? 'same' : matchOf(row.entry);
         if (match !== 'new') { result.skipped.push({ row: row.row, reason: match, phrase: row.entry.sentences[0] }); continue; }
         try {
           await this._apiCreate(payload);
@@ -3894,9 +3928,12 @@ class HASentenceManager extends HTMLElement {
     if (result.unrecognized) lines.push(pl ? 'Brak rozpoznanych zdań w YAML' : 'No sentences recognized in YAML');
     else if (result.parseFailed) lines.push(_esc(this._yamlErrorText(result)));
     else {
-      lines.push(pl ? `Zapisano ${result.created} z ${result.total} wpisów.` : `Saved ${result.created} of ${result.total} entries.`);
-      if (same) lines.push(pl ? `Pominięto ${same}, bo są już zapisane.` : `Skipped ${same}: already saved.`);
-      if (different.length) lines.push(pl
+      lines.push(pl ? `Zapisano ${result.created} z ${result.total} ${result.total === 1 ? 'wpisu' : 'wpisów'}.` : `Saved ${result.created} of ${_countLabel(result.total, 'en', ['entry', 'entries'])}.`);
+      if (same) lines.push(pl ? same === 1 ? 'Pominięto 1, bo jest już zapisany.' : `Pominięto ${same}, bo są już zapisane.` : `Skipped ${same}: already saved.`);
+      if (different.length > 1) lines.push(pl
+        ? `Pominięto ${different.length}, bo zapisane wpisy mają te same frazy, ale różnią się pozostałymi frazami, zmiennymi lub odpowiedzią. Zapisane wpisy zostały bez zmian. Możesz je zmienić w Edytorze.`
+        : `Skipped ${different.length}: saved entries have the same phrases but differ in other phrases, slots or response. The saved entries were not changed. You can change them in the Editor.`);
+      else if (different.length) lines.push(pl
         ? `Pominięto ${different.length}, bo zapisany wpis ma tę samą frazę, ale inne frazy, zmienne lub odpowiedź. Zapisany wpis został bez zmian. Możesz go zmienić w Edytorze.`
         : `Skipped ${different.length}: a saved entry has the same phrase but other phrases, slots or response. The saved entry was not changed. You can change it in the Editor.`);
       if (result.failed.length) notSaved = pl ? `Nie zapisano ${result.failed.length}:` : `Not saved ${result.failed.length}:`;
@@ -3948,22 +3985,28 @@ class HASentenceManager extends HTMLElement {
     if (!this._canManageSentences()) { this.showNotification(this._sentenceAdminMessage(), 'info'); return; }
     const epoch = this._dataEpoch;
     const draft = this._sentenceDraftSnapshot();
-    const trigger = this.shadowRoot.querySelector('#trigger-input').value.trim();
+    const triggerInput = this.shadowRoot.querySelector('#trigger-input');
+    const responseInput = this.shadowRoot.querySelector('#response-input');
+    const trigger = triggerInput.value.trim();
     const intent = this.shadowRoot.querySelector('#intent-input').value.trim();
-    const response = this.shadowRoot.querySelector('#response-input').value.trim();
 
     if (!trigger || !intent) {
       this.showNotification(this._lang === 'pl' ? 'Trigger i intent są wymagane' : 'Trigger and intent are required', 'error');
       return;
     }
 
+    // The inputs hold one line. A field the user did not change is saved as it was,
+    // with its line breaks, spaces and type.
+    const valueOf = (original, input, edited) => original && input.value === original.shown ? original.value : edited;
+    const originals = this._editOriginals?.id === this.editingId ? this._editOriginals : {};
     const slots = {};
     this.shadowRoot.querySelectorAll('.slot-input').forEach(input => {
       const name = input.dataset.slotName;
-      const type = input.value || 'string';
-      if (name) slots[name] = type;
+      // An empty value of a new entry means text; an existing entry keeps what it has.
+      if (name) slots[name] = valueOf(input._smOriginal, input, input.value || (this.editingId === null ? 'string' : ''));
     });
 
+    const response = valueOf(originals.response, responseInput, responseInput.value.trim());
     const language = (this._currentLanguage || this._hass?.config?.language || 'en');
 
     try {
@@ -3972,8 +4015,9 @@ class HASentenceManager extends HTMLElement {
         const existing = this.sentences.find(s => s.id === this.editingId);
         if (!existing?.revision) throw new Error(this._lang === 'pl' ? 'Odśwież listę zdań przed edycją' : 'Reload sentences before editing');
         const all = existing ? existing._allSentences.slice() : [];
-        if (all.length === 0) all.push(trigger);
-        else all[0] = trigger; // first phrase is the canonical one in v5.0 UI
+        const first = valueOf(originals.trigger, triggerInput, trigger);
+        if (all.length === 0) all.push(first);
+        else all[0] = first; // first phrase is the canonical one in v5.0 UI
         const res = await this._apiUpdate(this.editingId, {
           sentences: all,
           slots,
@@ -4021,6 +4065,7 @@ class HASentenceManager extends HTMLElement {
     this.shadowRoot.querySelector('#slots-container').innerHTML = '';
     this.editingId = null;
     this.editingIndex = null;
+    this._editOriginals = null;
   }
 
   editSentence(indexOrId) {
@@ -4047,9 +4092,16 @@ class HASentenceManager extends HTMLElement {
     this.shadowRoot.querySelector('#trigger-input').value = sentence.trigger;
     this.shadowRoot.querySelector('#intent-input').value = sentence.intent;
     this.shadowRoot.querySelector('#response-input').value = sentence.response || '';
+    // What each input shows next to the saved value, to tell an edit from an untouched field.
+    this._editOriginals = {
+      id: sentence.id,
+      trigger: { shown: this.shadowRoot.querySelector('#trigger-input').value, value: sentence.trigger },
+      response: { shown: this.shadowRoot.querySelector('#response-input').value, value: sentence.response || '' },
+    };
 
     const slotsContainer = this.shadowRoot.querySelector('#slots-container');
     slotsContainer.innerHTML = '';
+    const typed = sentence._slotValues || {};
     Object.entries(sentence.slots || {}).forEach(([name, type]) => {
       const slotElement = document.createElement('div');
       slotElement.className = 'slot-item';
@@ -4058,6 +4110,8 @@ class HASentenceManager extends HTMLElement {
         <input type="text" class="slot-input" data-slot-name="${_esc(name)}" value="${_esc(type)}">
         <button class="remove-slot-btn">${this._lang === 'pl' ? 'Usuń' : 'Remove'}</button>
       `;
+      const input = slotElement.querySelector('.slot-input');
+      input._smOriginal = { shown: input.value, value: _hasOwn(typed, name) ? typed[name] : type };
       slotElement.querySelector('.remove-slot-btn').addEventListener('click', () => slotElement.remove());
       slotsContainer.appendChild(slotElement);
     });
@@ -4467,7 +4521,7 @@ class HASentenceManager extends HTMLElement {
           ` : ''}
         </div>
         <div class="ha-sentences-actions" style="margin-top:16px;display:flex;gap:8px;flex-wrap:wrap;">
-          ${this._canManageSentences() ? `<button class="btn btn-primary" id="import-ha-btn">📥 ${this._lang === 'pl' ? 'Importuj do edytora' : 'Import to editor'}</button>` : this._sentenceReadOnlyNotice()}
+          ${this._canManageSentences() ? `<button class="btn btn-primary" id="import-ha-btn" ${this._importBusy ? 'disabled' : ''}>📥 ${this._lang === 'pl' ? 'Importuj do edytora' : 'Import to editor'}</button>` : this._sentenceReadOnlyNotice()}
           <button class="btn btn-secondary" id="reload-ha-btn">🔄 ${this._lang === 'pl' ? 'Odśwież' : 'Refresh'}</button>
         </div>
         ${this._haImportText ? `<p role="status" id="ha-import-status">${_esc(this._haImportText)}</p>` : ''}
@@ -4564,10 +4618,18 @@ class HASentenceManager extends HTMLElement {
   async _importHaSentencesToEditor() {
     if (!this._canManageSentences()) { this.showNotification(this._sentenceAdminMessage(), 'info'); return; }
     const source = this._haSentences;
-    if (!source || !source.intents || this._haImportBusy) return;
-    this._haImportBusy = true;
+    if (!source || !source.intents || this._importBusy) return;
+    // One lock for both imports: two at once would not see each other's entries.
+    const epoch = this._dataEpoch;
+    this._importBusy = true;
+    this._renderPreservingDrafts();
     try { await this._importHaEntries(source); }
-    finally { this._haImportBusy = false; }
+    finally {
+      if (epoch === this._dataEpoch && this._importBusy) {
+        this._importBusy = false;
+        this._renderPreservingDrafts();
+      }
+    }
   }
 
   async _importHaEntries(source) {
@@ -4576,6 +4638,7 @@ class HASentenceManager extends HTMLElement {
     const stale = () => this._disconnectPending || epoch !== this._dataEpoch;
     const finish = (message, type) => {
       this._haImportText = message;
+      this._importBusy = false;
       this._renderPreservingDrafts();
       this.showNotification(message, type);
     };
@@ -4591,13 +4654,14 @@ class HASentenceManager extends HTMLElement {
       finish(`${pl ? 'Zaimportowano 0 zdań z HA. Nie zapisano żadnego zdania.' : 'Imported 0 sentences from HA. No sentences were saved.'} ${this._importFailureReason(e?.code === 'not_loaded' ? 'not_loaded' : 'list_unavailable')}`, 'error');
       return;
     }
+    const matchOf = _entryMatcher(stored, entries);
     let created = 0, same = 0, different = 0, failed = 0, notLoaded = false;
     const saved = [];
     for (const entry of entries) {
       if (stale()) return;
       if (!entry) { failed++; continue; }
       const payload = { ...entry, language: entry.language || fallback };
-      const match = _compareEntry(payload, saved) === 'same' ? 'same' : _compareEntry(entry, stored);
+      const match = _compareEntry(payload, saved) === 'same' ? 'same' : matchOf(entry);
       if (match === 'same') { same++; continue; }
       if (match === 'different') { different++; continue; }
       try {
@@ -4620,7 +4684,7 @@ class HASentenceManager extends HTMLElement {
     if (stale()) return;
     const reloaded = created > 0 ? await this._apiReload() : false;
     if (stale()) return;
-    const parts = [pl ? `Zaimportowano ${_countLabel(created, 'pl', [], ['zdanie', 'zdania', 'zdań'])} z HA.` : `Imported ${created} sentences from HA.`];
+    const parts = [pl ? `Zaimportowano ${_countLabel(created, 'pl', [], ['zdanie', 'zdania', 'zdań'])} z HA.` : `Imported ${_countLabel(created, 'en', ['sentence', 'sentences'])} from HA.`];
     parts.push(created === 0
       ? (pl ? 'Nie zapisano żadnego zdania.' : 'No sentences were saved.')
       : (reloaded
@@ -6500,6 +6564,7 @@ ${_RESPONSIVE_CONTROL_CSS}${SM_TAB_ROWS_CSS}${SM_ACTIONS_CSS}
     clearTimeout(this._detectTimer);
     this.editingId = null;
     this.editingIndex = null;
+    this._editOriginals = null;
     // A role change on the same account keeps its readable sentence list;
     // an account change or disconnect drops every response and draft.
     if (!keepPublicReads) {

@@ -3,14 +3,15 @@
 ## 5.4.3 (2026-12-23)
 
 - Export and import in the card now keep everything: every phrase of an entry, its language, intent, slots and response, also with quotes, colons, `#`, emoji and line breaks. Before, only the first phrase was exported, and import saved every entry in Home Assistant's language. Exports made with older versions can still be imported.
-- Import only adds entries. An entry that is already saved is skipped, and a saved entry that has the same phrase but other details stays as it is. The result says how many entries were added, how many were skipped and why, and, after an error, which ones were saved.
-- **Import to editor** on the HA Sentences tab no longer adds second copies. An entry with several phrases stays one entry, in its own language. A pasted Home Assistant file now also keeps its slots and responses.
-- Numbers, lists and other values that are not text in the slots of a hand-edited file keep their type when you edit, export or import the entry. The actions accept them too.
+- Import only adds entries. An entry that is already saved is skipped, and a saved entry that has the same phrase but other details stays as it is. The result says how many entries were added, how many were skipped and why, and, after an error, which ones were saved. For an entry that is not valid or too long, the result also gives the limits.
+- **Import to editor** on the HA Sentences tab no longer adds second copies. An entry with several phrases stays one entry, in its own language. A pasted Home Assistant file now also keeps its slots and responses, and an intent in it that cannot be read is counted as an error. Only one import runs at a time; the other import button is greyed until it ends.
+- Numbers, lists and other values that are not text in the slots of a hand-edited file keep their type when you edit, export or import the entry. The actions accept them too and save exactly what you give. One exception: a browser does not tell `1.0` from `1`, so after an export and import `1.0` is saved as `1`; editing the entry in the card keeps `1.0`.
+- Editing an entry in the card changes only the fields you change. Line breaks in the other fields stay, and an empty slot stays empty instead of becoming `string`.
 - When the integration failed to start, or was disabled or removed while Home Assistant is running, its actions stay available, so automations that use them are not reported as using unknown actions. Running one then shows a message that says what to do, in English or Polish. After you restart Home Assistant with the integration disabled or removed, Home Assistant does not load it, so the actions are missing until you enable or add it again.
 - When the integration is not loaded, saving, editing or deleting from a card that is still open now says so, in English or Polish, instead of a bare `'storage'` error.
 - A start that fails halfway now cleans up after itself, so you can reload the integration without restarting Home Assistant.
 - **Developer tools → Actions → Create sentence** shows the description of the Sentences field instead of a translation error.
-- A broken sentence file is reported in the log once, and again only after the file changes, instead of every time it is read.
+- A broken sentence file is reported in the log once, and again only after the file changes, instead of every time it is read. The message gives the file, the kind of error and the line and column, not the content of the file.
 - When **Reload sentences** on a small card fails, one message says why.
 - On the small card sizes, a validation error now also tints the card background red, and the error text is easier to read in the light and dark theme. Compact cards keep the same height for administrators and household members, and show the full text of a cut-off line when you point at it.
 

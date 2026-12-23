@@ -72,7 +72,7 @@ test('partial import retains confirmed row and reports failed row without retry'
     await card._importHaSentencesToEditor();
     assert.deepEqual(writes, ['one', 'two']);
     assert.equal(notices.at(-1)[1], 'error');
-    assert.match(notices.at(-1)[0], /1 sentences.*reload request completed.*not all sentences/i);
+    assert.match(notices.at(-1)[0], /1 sentence .*reload request completed.*not all sentences/i);
   } finally { dom.window.close(); }
 });
 

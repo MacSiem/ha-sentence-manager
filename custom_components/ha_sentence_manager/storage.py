@@ -25,6 +25,7 @@ from __future__ import annotations
 import contextlib
 import glob
 from collections import Counter
+from decimal import Decimal
 from functools import wraps
 import hashlib
 import logging
@@ -39,6 +40,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 import yaml
+import yaml.reader
 
 from homeassistant.core import HomeAssistant
 
@@ -139,18 +141,30 @@ MAX_SLOT_DEPTH = 8
 _MAX_SAFE_INTEGER = 2**53 - 1
 
 
-def plain_slot_value(value: Any, depth: int = 0) -> Any:
+def _is_card_float(value: int) -> bool:
+    """True for a whole number written the way a browser writes a large float.
+
+    JavaScript sends 1e16 as 10000000000000000. A whole number with more digits
+    than a float holds is not one, so nothing is rounded.
+    """
+    return _MAX_SAFE_INTEGER < abs(value) < 10**21 and Decimal(repr(float(value))) == value
+
+
+def plain_slot_value(value: Any, depth: int = 0, *, from_card: bool = False) -> Any:
     """Return a slot value with built-in JSON types only.
 
     Hand-edited files may hold numbers, booleans, lists or maps as slot values;
     they are kept as they are. Anything JSON cannot carry (a date, a number
-    beyond 2^53) becomes its text. Raises ``ValueError`` when nested too deeply.
+    beyond 2^53) becomes its text. ``from_card`` reads the large floats of a
+    browser as numbers. Raises ``ValueError`` when nested too deeply.
     """
     if isinstance(value, str):
         return str(value)
     if value is None or isinstance(value, bool):
         return value
     if isinstance(value, int):
+        if from_card and _is_card_float(value):
+            return float(value)
         return int(value) if abs(value) <= _MAX_SAFE_INTEGER else str(value)
     if isinstance(value, float):
         return float(value) if math.isfinite(value) else str(value)
@@ -158,9 +172,45 @@ def plain_slot_value(value: Any, depth: int = 0) -> Any:
         if depth >= MAX_SLOT_DEPTH:
             raise ValueError("slot value is nested too deeply")
         if isinstance(value, dict):
-            return {str(key): plain_slot_value(item, depth + 1) for key, item in value.items()}
-        return [plain_slot_value(item, depth + 1) for item in value]
+            return {
+                str(key): plain_slot_value(item, depth + 1, from_card=from_card)
+                for key, item in value.items()
+            }
+        return [plain_slot_value(item, depth + 1, from_card=from_card) for item in value]
     return str(value)
+
+
+def plain_slots(slots: dict[Any, Any]) -> dict[str, Any]:
+    """Apply :func:`plain_slot_value` to each slot; the depth limit is per value."""
+    return {str(name): plain_slot_value(value) for name, value in slots.items()}
+
+
+def _same_slot_value(saved: Any, sent: Any) -> bool:
+    """True when the card sent a saved value back unchanged, typed or as text."""
+    if isinstance(sent, str) and str(saved) == sent:
+        return True
+    with contextlib.suppress(ValueError):
+        # 1.0 comes back from a browser as 1; True is not 1.
+        return isinstance(saved, bool) == isinstance(sent, bool) and plain_slot_value(saved) == sent
+    return False
+
+
+def _load_error_text(raw: bytes | None, err: Exception) -> str:
+    """Describe a file that cannot be read by kind and place, never its content."""
+    kind = type(err).__name__
+    mark = getattr(err, "problem_mark", None) or getattr(err, "context_mark", None)
+    if mark is not None:
+        return f"{kind} at line {mark.line + 1}, column {mark.column + 1}"
+    if isinstance(err, yaml.reader.ReaderError) and raw is not None:
+        # The position counts bytes for undecodable input, else characters.
+        before = (
+            raw.decode("utf-8", "replace")[: err.position]
+            if err.encoding == "unicode"
+            else raw[: err.position].decode("utf-8", "replace")
+        )
+        line = before.count("\n") + 1
+        return f"{kind} at line {line}, column {len(before) - before.rfind(chr(10))}"
+    return kind
 
 
 def _serialized_io(method):
@@ -281,8 +331,14 @@ class SentenceStorage:
         revision: str,
         *,
         context: Context | None = None,
+        keep_slot_types: bool = False,
     ) -> bool:
-        """Apply ``patch`` (sentences / slots / response) to an existing entry."""
+        """Apply ``patch`` (sentences / slots / response) to an existing entry.
+
+        ``keep_slot_types`` is for the card, whose editor shows slots as text: a
+        value that comes back unchanged keeps its saved type. Without it the
+        patch is saved exactly as given.
+        """
         if "language" in patch or "intent" in patch:
             _LOGGER.warning(
                 "update: cannot change language/intent of %s in v5.0", sentence_id
@@ -293,7 +349,7 @@ class SentenceStorage:
             return False
         lang, intent, _ = parsed
         changed = await self.hass.async_add_executor_job(
-            self._update_sync, lang, intent, sentence_id, patch, revision
+            self._update_sync, lang, intent, sentence_id, patch, revision, keep_slot_types
         )
         if changed:
             self._notify("update", sentence_id, context)
@@ -416,9 +472,10 @@ class SentenceStorage:
             return None, None
         except (yaml.YAMLError, OSError) as err:
             if require_complete:
-                raise ValueError("Could not read managed sentences") from err
+                # The YAML error quotes the file, so it is not chained.
+                raise ValueError("Could not read managed sentences") from None
             version = hashlib.sha256(raw).hexdigest() if raw is not None else f"unreadable: {err}"
-            self._warn_once(path, version, "Failed to load %s: %s", path, err)
+            self._warn_once(path, version, "Failed to load %s: %s", path, _load_error_text(raw, err))
             return None, None
         revision = hashlib.sha256(raw).hexdigest()
         if not isinstance(loaded, dict):
@@ -597,7 +654,7 @@ class SentenceStorage:
         if any(not isinstance(v, str) for v in slots.values()):
             # Too deep for JSON (or an alias loop): only the text form is sent.
             with contextlib.suppress(ValueError):
-                result["slot_values"] = plain_slot_value(slots)
+                result["slot_values"] = plain_slots(slots)
         return result
 
     # ---------------------------------------------------------------- list / get
@@ -766,7 +823,7 @@ class SentenceStorage:
         previous_fingerprints = self._fingerprints(data)
         entry: dict[str, Any] = {
             "sentences": [str(s) for s in sentences],
-            "slots": plain_slot_value(slots),
+            "slots": plain_slots(slots),
         }
         if response:
             entry["response"] = response
@@ -782,6 +839,7 @@ class SentenceStorage:
         sentence_id: str,
         patch: dict[str, Any],
         expected_revision: str,
+        keep_slot_types: bool = False,
     ) -> bool:
         new_sentences = (
             validate_sentence_templates(patch["sentences"]) if "sentences" in patch else None
@@ -805,14 +863,15 @@ class SentenceStorage:
             if new_sentences is not None:
                 entry["sentences"] = new_sentences
             if "slots" in patch:
+                slots = plain_slots(patch["slots"] or {})
                 saved = entry.get("slots")
-                saved = {str(k): v for k, v in saved.items()} if isinstance(saved, dict) else {}
-                # The card edits slots as text. A value whose text is unchanged
-                # keeps its type (a number, a list) in the file.
-                entry["slots"] = {
-                    k: saved[k] if k in saved and isinstance(v, str) and str(saved[k]) == v else v
-                    for k, v in plain_slot_value(patch["slots"] or {}).items()
-                }
+                if keep_slot_types and isinstance(saved, dict):
+                    saved = {str(k): v for k, v in saved.items()}
+                    slots = {
+                        k: saved[k] if k in saved and _same_slot_value(saved[k], v) else v
+                        for k, v in slots.items()
+                    }
+                entry["slots"] = slots
             if "response" in patch:
                 response = patch["response"] or ""
                 if response:
