@@ -216,9 +216,15 @@ for (const [how, interrupt] of Object.entries(INTERRUPTIONS)) for (const first o
 for (const how of ['offline', 'command language', 'connection']) for (const [language, text] of [['en', /interrupted. Confirmed as saved: \d of 6/], ['pl', /Import przerwano. Potwierdzono zapis \d z 6/]]) {
   test(`an import stopped by ${how} says how much was saved (${language})`, async t => {
     const f = await setup(t, [], { language });
+    // The third entry waits for its reply while the interruption happens, however fast the machine is.
+    let release, writes = 0;
+    f.server.gate = { command: 'create' };
+    Object.defineProperty(f.server.gate, 'promise', { get: () => ++writes < 3 ? null : new Promise(done => { release = done; }) });
     const run = f.card.importFromYaml(list(names));
-    await wait(6);
+    while (!release) await wait(2);
     INTERRUPTIONS[how](f);
+    f.server.gate = null;
+    release();
     await run;
     assert.match(f.notices.at(-1)[0], text);
     assert.equal(Number(/\d/.exec(f.notices.at(-1)[0])[0]), f.content().length);
@@ -369,7 +375,7 @@ for (const [index, language] of ['en', 'pl'].entries()) test(`an entry deleted e
   MINE.response(f);
   f.server.items.length = 0;
   await f.card.saveSentence();
-  assert.match(f.notices.at(-1)[0], [/no longer on the list/, /nie ma już na liście/][index]);
+  assert.match(f.notices.at(-1)[0], [/no longer on the list.*To keep your text, copy it/, /nie ma już na liście.*Aby zachować swoją treść, skopiuj ją/][index]);
   await f.card._reloadFromApi({ preserveDrafts: true, background: true });
   await f.card.saveSentence();
   assert.match(f.notices.at(-1)[0], [/no longer on the list/, /nie ma już na liście/][index]);
@@ -568,6 +574,16 @@ for (const first of ['import', 'import to editor']) for (const [language, text] 
     assert.equal(f.content().length, 3);
     assert.equal(f.card.sentences.length, 3);
     assert.equal(f.count('reload'), 1);
+  });
+
+for (const [language, text] of [['en', /^The import is complete\. Confirmed as saved: 6 of 6\.$/], ['pl', /^Import zakończony\. Potwierdzono zapis 6 z 6\.$/]])
+  test(`an import interrupted after its last entry was saved does not ask to import again (${language})`, async t => {
+    const f = await setup(t, [], { language });
+    f.card._stoppedImport = { user: f.card._hass.user.id, connection: f.card._hass.connection, result: { created: 6, total: 6, lost: false } };
+    await f.card._showStoppedImport();
+    assert.equal(f.notices.length, 1);
+    assert.match(f.notices[0][0], text);
+    assert.equal(f.notices[0][1], 'success');
   });
 
 for (const first of ['import', 'import to editor']) for (const who of ['account', 'role']) test(`${first}: another ${who} while it runs`, async t => {

@@ -58,7 +58,7 @@ test('HA import suppresses late reload notification after epoch changes', async 
     await pending;
     // Only the short report of a stopped import, not the result with the old reload.
     assert.equal(notices.length, 1);
-    assert.match(notices[0][0], /^The import was interrupted\. Confirmed as saved: 2 of 2\./);
+    assert.match(notices[0][0], /^The import is complete\. Confirmed as saved: 2 of 2\./);
   } finally { dom.window.close(); }
 });
 

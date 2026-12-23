@@ -4074,6 +4074,12 @@ class HASentenceManager extends HTMLElement {
     }
     this._stoppedImport = null;
     const pl = this._lang === 'pl';
+    // Everything was saved before the interruption: there is nothing to import again.
+    if (total && created === total) {
+      this.showNotification((pl ? `Import zakończony. Potwierdzono zapis ${created} z ${total}.` : `The import is complete. Confirmed as saved: ${created} of ${total}.`)
+        + (reloaded ? '' : pl ? ' Przeładuj zdania w Assist.' : ' Reload the sentences in Assist.'), reloaded ? 'success' : 'error');
+      return;
+    }
     const parts = [pl ? `Import przerwano. Potwierdzono zapis ${created} z ${total}.` : `The import was interrupted. Confirmed as saved: ${created} of ${total}.`];
     if (!this._canManageSentences()) parts.push(pl ? 'Dokończyć go może tylko administrator.' : 'Only an administrator can finish it.');
     else {
@@ -4234,7 +4240,10 @@ class HASentenceManager extends HTMLElement {
       // The next try needs the current revision; the draft and what it started from stay.
       const reason = edit ? await this._refreshAfterRefusal(e, this.editingId) : e;
       if (this._disconnectPending || epoch !== this._dataEpoch) return;
-      this.showNotification(`${this._lang === 'pl' ? 'Zapis nie powiódł się' : 'Save failed'}: ${_sentenceSaveErrorText(reason, this._lang)}`, 'error');
+      const kept = edit && reason?.code === 'not_found' ? (this._lang === 'pl'
+        ? ' Aby zachować swoją treść, skopiuj ją i zapisz jako nowe zdanie („+ Nowe” na liście Zdania).'
+        : ' To keep your text, copy it and save it as a new sentence (“+ New” on the Sentences list).') : '';
+      this.showNotification(`${this._lang === 'pl' ? 'Zapis nie powiódł się' : 'Save failed'}: ${_sentenceSaveErrorText(reason, this._lang)}${kept}`, 'error');
       return;
     }
 
