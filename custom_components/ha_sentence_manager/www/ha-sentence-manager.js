@@ -2244,7 +2244,8 @@ const _REFUSED_CODES = ['invalid_format', 'invalid_payload', 'conflict', 'file_u
 const _isUnconfirmed = error => !_REFUSED_CODES.includes(error?.code);
 const _errorCode = error => _isLostConnection(error) ? 'connection_lost' : typeof error?.code === 'string' ? error.code : 'no_code';
 
-// The reason in the card language, for a change or (`reading`) for a list. The text of the
+// The reason in the card language, for a change, for a list (`reading`: true) or for making
+// Assist load the sentences again (`reading`: 'reload'). The text of the
 // server is English and may be only a number, so it is never shown.
 function _sentenceSaveErrorText(error, lang, reading = false) {
   const pl = lang === 'pl';
@@ -2262,15 +2263,27 @@ function _sentenceSaveErrorText(error, lang, reading = false) {
   if (error?.code === 'file_unreadable') {
     const file = typeof error?.translation_placeholders?.file === 'string' ? ` ${error.translation_placeholders.file}` : '';
     return pl
-      ? `Home Assistant nie może odczytać pliku ze zdaniami${file}. Nic nie zmieniono. Popraw ten plik lub usuń go i spróbuj ponownie.`
-      : `Home Assistant cannot read the sentence file${file}. Nothing was changed. Correct or delete this file, then try again.`;
+      ? `Home Assistant nie może odczytać pliku ze zdaniami${file}. Nic nie zmieniono. Sprawdź uprawnienia do tego pliku i popraw jego treść, a potem spróbuj ponownie. Usunięcie pliku usuwa też jego zdania.`
+      : `Home Assistant cannot read the sentence file${file}. Nothing was changed. Check the permissions of this file and correct its content, then try again. Deleting the file also deletes its sentences.`;
   }
   if (error?.code === 'unknown_command') return _sentenceMissingText(lang);
   if (_isLostConnection(error)) {
+    if (reading === 'reload') return pl ? 'Połączenie z Home Assistant zostało przerwane. Gdy wróci, przeładuj zdania w Assist ponownie.' : 'The connection to Home Assistant was lost. When it is back, reload the sentences in Assist again.';
     if (reading) return pl ? 'Brak połączenia z Home Assistant. Lista odświeży się po jego przywróceniu.' : 'There is no connection to Home Assistant. The list refreshes when it is back.';
     return pl
       ? 'Połączenie z Home Assistant zostało przerwane. Zmiana mogła zostać zapisana, więc przed ponowieniem sprawdź listę zdań. Jeśli zmiana już tam jest, przeładuj zdania w Assist.'
       : 'The connection to Home Assistant was lost. The change may have been saved, so check the sentence list before you try again. If the change is there, reload the sentences in Assist.';
+  }
+  // `refreshed`: the card has already read the list again after the refusal.
+  if (error?.refreshed && error.code === 'conflict') {
+    return pl
+      ? 'Zapisane zdanie zmieniło się w międzyczasie. Lista została już odświeżona, wystarczy spróbować ponownie.'
+      : 'The saved sentence has changed in the meantime. The list has already been refreshed, so just try again.';
+  }
+  if (error?.refreshed && error.code === 'not_found') {
+    return pl
+      ? 'Tego wpisu nie ma już na liście. Został usunięty lub zmieniony w innym miejscu.'
+      : 'This entry is no longer on the list. It was deleted or changed elsewhere.';
   }
   const byCode = {
     invalid_format: ['The entry is not valid or is too long. One entry can have up to 1000 phrases of 2000 characters, 100 slots (name up to 255, value up to 2000 characters) and a response of 10000 characters.',
@@ -2707,10 +2720,7 @@ class HASentenceManager extends HTMLElement {
     if (safeConfig.default_tab !== previousDefault || !tabs.includes(this.currentTab)) {
       this.currentTab = tabs.includes(safeConfig.default_tab) ? safeConfig.default_tab : tabs[0];
     }
-    if (!tabs.includes('editor')) {
-      this.editingId = null;
-      this.editingIndex = null;
-    }
+    if (!tabs.includes('editor')) this._dropEditorDraft();
     if (wasSmall) {
       // A size change from the small summary starts the full card as a new connection.
       this._enterFullCard();
@@ -2767,6 +2777,7 @@ class HASentenceManager extends HTMLElement {
       this.render();
       this._lastRenderTime = Date.now();
       this._scheduleInitialSentenceDetection();
+      this._showStoppedImport();
       return;
     }
     if (permissionsChanged || identityChanged) this.render();
@@ -2775,6 +2786,7 @@ class HASentenceManager extends HTMLElement {
     this._refreshSentenceReportLocale();
     // The panel toolbar also follows a sidebar hidden in the user profile.
     this._syncPanelToolbar();
+    this._showStoppedImport();
     // Only re-render on hass update if entities actually changed
     // Sentence Manager has no entity dependencies — skip re-render on hass updates
     // Re-rendering is handled explicitly by user actions (tab switch, save, etc.)
@@ -3126,7 +3138,7 @@ class HASentenceManager extends HTMLElement {
     this._renderSmall();
     let message = pl ? 'Zdania przeładowane.' : 'Sentences reloaded.';
     if (failure) {
-      message = `${pl ? 'Nie udało się przeładować zdań.' : 'The sentences could not be reloaded.'} ${_sentenceSaveErrorText(failure, this._lang, true)}`;
+      message = `${pl ? 'Nie udało się przeładować zdań.' : 'The sentences could not be reloaded.'} ${_sentenceSaveErrorText(failure, this._lang, 'reload')}`;
     }
     this.dispatchEvent(new CustomEvent('hass-notification', { bubbles: true, composed: true, detail: { message } }));
   }
@@ -3958,7 +3970,7 @@ class HASentenceManager extends HTMLElement {
   async _runSentenceImport(rows) {
     const result = this._importResult;
     const reportEpoch = this._reportSourceEpoch;
-    const connection = this._hass?.connection;
+    const job = { result, connection: this._hass?.connection, user: this._hass?.user?.id };
     const current = () => {
       this._syncSentenceReportState();
       return result && result === this._importResult && reportEpoch === this._reportSourceEpoch && result.epoch === this._dataEpoch && this._canManageSentences();
@@ -4004,6 +4016,7 @@ class HASentenceManager extends HTMLElement {
           saved(row);
           if (!current()) return;
         } catch (e) {
+          if (_isUnconfirmed(e)) result.lost = true;
           if (!current()) return;
           result.failed.push({ ...row, uncertain: true, code: typeof e?.code === 'string' ? e.code : 'unconfirmed',
             // The sentence itself was refused: say which one, like Save in the editor does.
@@ -4025,29 +4038,49 @@ class HASentenceManager extends HTMLElement {
       const finished = current();
       this._unlockImport(owner);
       if (finished) this._renderPreservingDrafts();
-      else await this._reportStoppedImport(result, connection);
+      else await this._reportStoppedImport(job);
     }
   }
 
-  // A lost connection or another command language drops the result in the middle. The
-  // entries saved so far stay, so say how many and make Assist and the list use them.
-  async _reportStoppedImport(result, connection) {
-    const stale = () => this._disconnectPending || result.epoch !== this._dataEpoch || !this._canManageSentences();
-    if (stale()) return;
+  // A lost connection, another command language or leaving the dashboard drops the result in
+  // the middle. The entries saved so far stay, so say how many and make Assist and the list
+  // use them. While the card is away the report waits for it to come back.
+  async _reportStoppedImport(job) {
+    this._stoppedImport = job;
+    await this._showStoppedImport();
+  }
+  async _showStoppedImport() {
+    const job = this._stoppedImport;
+    const epoch = this._dataEpoch;
+    if (!job || job.shownIn === epoch || this._disconnectPending || !this._hass) return;
+    job.shownIn = epoch;
+    // The import buttons work again for whoever uses the card now.
     this._renderPreservingDrafts();
+    // Another account learns nothing about this import.
+    if (this._hass.user?.id !== job.user) { this._stoppedImport = null; return; }
+    const { created, total, lost } = job.result;
+    const away = () => {
+      const left = this._stoppedImport !== job || this._disconnectPending || epoch !== this._dataEpoch || !this._hass;
+      if (left) job.shownIn = null;
+      return left;
+    };
     let reloaded = true;
-    if (result.created) {
+    if (created || lost) {
       await this._reloadFromApi({ preserveDrafts: true, refreshGroup: true });
-      if (stale()) return;
+      if (away()) return;
       // Another connection may be another Home Assistant: nothing is sent to it unasked.
-      reloaded = connection === this._hass.connection && await this._apiReload() === true;
-      if (stale()) return;
+      reloaded = job.connection === this._hass.connection && this._canManageSentences() && await this._apiReload() === true;
+      if (away()) return;
     }
+    this._stoppedImport = null;
     const pl = this._lang === 'pl';
-    this.showNotification((pl
-      ? `Import przerwano. Potwierdzono zapis ${result.created} z ${result.total}. Zaimportuj ponownie: zapisane wpisy zostaną pominięte.`
-      : `The import was interrupted. Confirmed as saved: ${result.created} of ${result.total}. Import again: saved entries are skipped.`) +
-      (reloaded ? '' : pl ? ' Potem przeładuj zdania w Assist.' : ' Then reload the sentences in Assist.'), 'error');
+    const parts = [pl ? `Import przerwano. Potwierdzono zapis ${created} z ${total}.` : `The import was interrupted. Confirmed as saved: ${created} of ${total}.`];
+    if (!this._canManageSentences()) parts.push(pl ? 'Dokończyć go może tylko administrator.' : 'Only an administrator can finish it.');
+    else {
+      parts.push(pl ? 'Zaimportuj ponownie: zapisane wpisy zostaną pominięte.' : 'Import again: saved entries are skipped.');
+      if (!reloaded) parts.push(pl ? 'Potem przeładuj zdania w Assist.' : 'Then reload the sentences in Assist.');
+    }
+    this.showNotification(parts.join(' '), 'error');
   }
 
   async retryImportFailed() {
@@ -4114,15 +4147,45 @@ class HASentenceManager extends HTMLElement {
     }
   }
 
-  _sentenceDraftSnapshot() {
+  // An unsaved draft of the editor stays in the memory of this card while another tab is
+  // open and when the editor is built again. It ends with a save, Clear, New, another entry,
+  // or a session that ends (account, role, leaving the dashboard).
+  _readEditorFields() {
     const root = this.shadowRoot;
     const trigger = root?.querySelector('#trigger-input');
     const intent = root?.querySelector('#intent-input');
     const response = root?.querySelector('#response-input');
     if (!trigger || !intent || !response) return null;
+    return { session: trigger._smSession, trigger: trigger.value, intent: intent.value, response: response.value,
+      // The rows themselves: they know the saved value and type of each slot.
+      rows: [...root.querySelector('#slots-container').children] };
+  }
+  _keepEditorDraft() {
+    const fields = this._readEditorFields();
+    if (fields) this._editorDraft = fields.session === this._dataEpoch ? fields : null;
+  }
+  _restoreEditorDraft() {
+    const trigger = this.shadowRoot?.querySelector('#trigger-input');
+    if (!trigger) return;
+    trigger._smSession = this._dataEpoch;
+    const draft = this._editorDraft;
+    if (!draft) return;
+    trigger.value = draft.trigger;
+    this.shadowRoot.querySelector('#intent-input').value = draft.intent;
+    this.shadowRoot.querySelector('#response-input').value = draft.response;
+    for (const row of draft.rows) {
+      const remove = row.querySelector('.remove-slot-btn');
+      if (remove) remove.textContent = this._lang === 'pl' ? 'Usuń' : 'Remove';
+    }
+    this.shadowRoot.querySelector('#slots-container').replaceChildren(...draft.rows);
+  }
+
+  _sentenceDraftSnapshot() {
+    const fields = this._readEditorFields() || this._editorDraft;
+    if (!fields) return null;
     return JSON.stringify({ editingId: this.editingId, language: this._currentLanguage,
-      trigger: trigger.value, intent: intent.value, response: response.value,
-      slots: Array.from(root.querySelectorAll('.slot-input'), input => [input.dataset.slotName, input.value]) });
+      trigger: fields.trigger, intent: fields.intent, response: fields.response,
+      slots: fields.rows.flatMap(row => [...row.querySelectorAll('.slot-input')]).map(input => [input.dataset.slotName, input.value]) });
   }
 
   async _saveSentenceOnce() {
@@ -4168,9 +4231,10 @@ class HASentenceManager extends HTMLElement {
     } catch (e) {
       if (this._disconnectPending || epoch !== this._dataEpoch) return;
       console.warn('[ha-sentence-manager] saveSentence failed', _errorCode(e));
-      this.showNotification(`${this._lang === 'pl' ? 'Zapis nie powiódł się' : 'Save failed'}: ${_sentenceSaveErrorText(e, this._lang)}`, 'error');
       // The next try needs the current revision; the draft and what it started from stay.
-      if (e?.code === 'conflict') await this._reloadFromApi({ preserveDrafts: true, background: true, refreshGroup: true });
+      const reason = edit ? await this._refreshAfterRefusal(e, this.editingId) : e;
+      if (this._disconnectPending || epoch !== this._dataEpoch) return;
+      this.showNotification(`${this._lang === 'pl' ? 'Zapis nie powiódł się' : 'Save failed'}: ${_sentenceSaveErrorText(reason, this._lang)}`, 'error');
       return;
     }
 
@@ -4192,6 +4256,15 @@ class HASentenceManager extends HTMLElement {
       ? (reloaded ? 'Zdanie zapisane. Żądanie przeładowania HA zakończone.' : 'Zdanie zapisane, ale nie potwierdzono przeładowania HA.')
       : (reloaded ? 'Sentence saved. HA reload request completed.' : 'Sentence saved, but HA reload is unconfirmed.'),
       reloaded ? 'success' : 'error');
+  }
+
+  // After `conflict` or `not_found` the row on screen is out of date: read the list again and
+  // say what is true now.
+  async _refreshAfterRefusal(error, id) {
+    if (!['conflict', 'not_found'].includes(error?.code)) return error;
+    await this._reloadFromApi({ preserveDrafts: true, background: true, refreshGroup: true });
+    if (this._apiError || this._sentenceReadsPending) return error;
+    return { code: this.sentences.some(item => item.id === id) ? 'conflict' : 'not_found', refreshed: true };
   }
 
   // Only the fields the user changed since opening the entry are sent, so a change made
@@ -4235,23 +4308,27 @@ class HASentenceManager extends HTMLElement {
     return { patch, revision: existing.revision, saved };
   }
 
-  clearForm() {
-    this.shadowRoot.querySelector('#trigger-input').value = '';
-    this.shadowRoot.querySelector('#intent-input').value = '';
-    this.shadowRoot.querySelector('#response-input').value = '';
-    this.shadowRoot.querySelector('#slots-container').innerHTML = '';
+  clearForm() { this._dropEditorDraft(); }
+
+  _dropEditorDraft() {
+    for (const id of ['trigger-input', 'intent-input', 'response-input']) {
+      const input = this.shadowRoot?.getElementById(id);
+      if (input) input.value = '';
+    }
+    this.shadowRoot?.querySelector('#slots-container')?.replaceChildren();
+    this._editorDraft = null;
     this.editingId = null;
     this.editingIndex = null;
     this._editOriginals = null;
   }
 
-  // The editor is built with empty inputs. An entry still open for editing is read again,
-  // because saving the empty inputs would remove its slots and response.
-  _refillSentenceEditor() {
-    if (this.currentTab !== 'editor' || this.editingId === null || this.shadowRoot?.querySelector('#trigger-input')?.value) return;
-    if (this.sentences.some(item => item.id === this.editingId)) { this.editSentence(this.editingId); return; }
-    this.clearForm();
-    this._renderPreservingDrafts();
+  // Opening the entry that is already open keeps its draft, unless the draft cannot be saved
+  // any more because the same field was changed elsewhere.
+  _keepsOpenDraft() {
+    if (this._editOriginals?.id !== this.editingId) return false;
+    const { error, patch } = this._sentenceEditPatch(this.shadowRoot.querySelector('#trigger-input').value.trim(),
+      this.shadowRoot.querySelector('#intent-input').value.trim());
+    return error ? error === 'intent_fixed' : Object.keys(patch).length > 0;
   }
 
   editSentence(indexOrId) {
@@ -4272,9 +4349,9 @@ class HASentenceManager extends HTMLElement {
     }
     this.editingId = sentence.id;
     this.currentTab = 'editor';
-    // Build the editor before filling it: the list has no editor inputs,
-    // and rebuilding after filling would discard the selected sentence.
+    // Build the editor before filling it: the list has no editor inputs.
     this.render();
+    if (this._keepsOpenDraft()) { window.scrollTo(0, 0); return; }
     this.shadowRoot.querySelector('#trigger-input').value = sentence.trigger;
     this.shadowRoot.querySelector('#intent-input').value = sentence.intent;
     this.shadowRoot.querySelector('#response-input').value = sentence.response || '';
@@ -4338,10 +4415,16 @@ class HASentenceManager extends HTMLElement {
     } catch (e) {
       if (this._disconnectPending || epoch !== this._dataEpoch) return;
       console.warn('[ha-sentence-manager] deleteSentence failed', _errorCode(e));
-      this.showNotification(`${this._lang === 'pl' ? 'Usuwanie nie powiodło się' : 'Delete failed'}: ${_sentenceSaveErrorText(e, this._lang)}`, 'error');
-      // The row on screen is out of date; the next try needs the current one.
-      if (['conflict', 'not_found'].includes(e?.code)) await this._reloadFromApi({ preserveDrafts: true, background: true, refreshGroup: true });
-      if (e?.code === 'not_found' && this._owesAssistReload()) await this._apiReload();
+      const reason = await this._refreshAfterRefusal(e, sentence.id);
+      if (this._disconnectPending || epoch !== this._dataEpoch) return;
+      if (reason?.refreshed && reason.code === 'not_found' && this._owesAssistReload()) {
+        // The reply to an earlier try was lost, but the entry is gone: only Assist is left.
+        const reloaded = await this._apiReload();
+        if (this._disconnectPending || epoch !== this._dataEpoch) return;
+        this._notifySentenceDeleted(reloaded);
+        return;
+      }
+      this.showNotification(`${this._lang === 'pl' ? 'Usuwanie nie powiodło się' : 'Delete failed'}: ${_sentenceSaveErrorText(reason, this._lang)}`, 'error');
       return;
     }
     if (this._disconnectPending || epoch !== this._dataEpoch) return;
@@ -4350,6 +4433,10 @@ class HASentenceManager extends HTMLElement {
     if (this._disconnectPending || epoch !== this._dataEpoch) return;
     const reloaded = await this._apiReload();
     if (this._disconnectPending || epoch !== this._dataEpoch) return;
+    this._notifySentenceDeleted(reloaded);
+  }
+
+  _notifySentenceDeleted(reloaded) {
     this.showNotification(this._lang === 'pl'
       ? (reloaded ? 'Zdanie usunięte. Żądanie przeładowania HA zakończone.' : 'Zdanie usunięte, ale nie potwierdzono przeładowania HA.')
       : (reloaded ? 'Sentence deleted. HA reload request completed.' : 'Sentence deleted, but HA reload is unconfirmed.'),
@@ -4584,12 +4671,14 @@ class HASentenceManager extends HTMLElement {
     if (oldContainer) {
       if (this._lastHtml === html) return;
       this._lastHtml = html;
+      this._keepEditorDraft();
       oldContainer.innerHTML = html;
     } else {
       this._lastHtml = html;
       this.shadowRoot.appendChild(container);
     }
 
+    this._restoreEditorDraft();
     this.attachEventListeners();
     if (navScroll !== undefined) this.shadowRoot.querySelector('.tabs').scrollLeft = navScroll;
     _bindResponsiveTabs(this, tabFocus);
@@ -4825,7 +4914,9 @@ class HASentenceManager extends HTMLElement {
     const epoch = this._dataEpoch;
     this._renderPreservingDrafts();
     let outcome = null;
-    try { outcome = await this._importHaEntries(source); }
+    const progress = { created: 0, total: 0 };
+    const job = { result: progress, connection: this._hass?.connection, user: this._hass?.user?.id };
+    try { outcome = await this._importHaEntries(source, progress); }
     finally {
       this._unlockImport(owner);
       if (!this._disconnectPending && this._hass) {
@@ -4837,15 +4928,17 @@ class HASentenceManager extends HTMLElement {
         this._renderPreservingDrafts();
         if (shown) this.showNotification(this._haImportText, outcome.type);
       }
+      if (this._disconnectPending || epoch !== this._dataEpoch) await this._reportStoppedImport(job);
     }
   }
 
   // Returns the message as a function: the interface language may change meanwhile.
-  async _importHaEntries(source) {
+  async _importHaEntries(source, progress) {
     const epoch = this._dataEpoch;
     const stale = () => this._disconnectPending || epoch !== this._dataEpoch;
     const entries = source.entries || Object.entries(source.intents).flatMap(([intent, sentences]) =>
       sentences.map(sentence => ({ language: '', intent, sentences: [sentence], slots: {}, response: '' })));
+    progress.total = entries.length;
     const fallback = this._currentLanguage || this._hass?.config?.language || 'en';
     let stored;
     try {
@@ -4869,8 +4962,10 @@ class HASentenceManager extends HTMLElement {
       try {
         await this._apiCreate(payload);
         saved.push(payload);
+        progress.created++;
         created += payload.sentences.length;
       } catch (e) {
+        if (_isUnconfirmed(e)) progress.lost = true;
         if (stale()) return null;
         console.warn('[ha-sentence-manager] HA-import row failed', _errorCode(e));
         failed++;
@@ -5245,10 +5340,9 @@ class HASentenceManager extends HTMLElement {
         });
         // Update only tab content
         const tc = this.shadowRoot.querySelector('.tab-content');
-        if (tc) { tc.innerHTML = this._renderTabContent(); this._lastHtml = null; }
+        if (tc) { this._keepEditorDraft(); tc.innerHTML = this._renderTabContent(); this._lastHtml = null; this._restoreEditorDraft(); }
         this.attachEventListeners();
         _bindResponsiveTabs(this);
-        this._refillSentenceEditor();
         // Auto-detect intents on first visit to HA Sentences tab
         if (this.currentTab === 'ha-sentences' && !this._autoDetectRan && !this._haSentences && !this._haSentencesLoading && this._hass) {
           this._autoDetectRan = true;
@@ -6774,9 +6868,8 @@ ${_RESPONSIVE_CONTROL_CSS}${SM_TAB_ROWS_CSS}${SM_ACTIONS_CSS}
     if (this._sentenceReadsPending) this._sentencesLoaded = false;
     this._sentenceReadsPending = 0;
     clearTimeout(this._detectTimer);
-    this.editingId = null;
-    this.editingIndex = null;
-    this._editOriginals = null;
+    this._dropEditorDraft();
+    this._lastHtml = null;
     // A role change on the same account keeps its readable sentence list;
     // an account change or disconnect drops every response and draft.
     if (!keepPublicReads) {
@@ -6819,7 +6912,6 @@ ${_RESPONSIVE_CONTROL_CSS}${SM_TAB_ROWS_CSS}${SM_ACTIONS_CSS}
     this._roleHiddenTab = null;
     this.currentTab = tabId;
     this.render();
-    this._refillSentenceEditor();
     this._scheduleInitialSentenceDetection();
   }
 

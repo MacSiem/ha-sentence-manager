@@ -50,13 +50,15 @@ test('HA import suppresses late reload notification after epoch changes', async 
   try {
     card._apiCreate = async () => {};
     let finish;
-    card._apiReload = () => new Promise(resolve => { finish = resolve; });
+    card._apiReload = () => finish ? Promise.resolve(true) : new Promise(resolve => { finish = resolve; });
     const pending = card._importHaSentencesToEditor();
     while (!finish) await Promise.resolve();
     card._dataEpoch++;
     finish(false);
     await pending;
-    assert.equal(notices.length, 0);
+    // Only the short report of a stopped import, not the result with the old reload.
+    assert.equal(notices.length, 1);
+    assert.match(notices[0][0], /^The import was interrupted\. Confirmed as saved: 2 of 2\./);
   } finally { dom.window.close(); }
 });
 

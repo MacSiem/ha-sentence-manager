@@ -121,7 +121,7 @@ const FAULTS = {
   invalid_payload: [{ code: 'invalid_payload', message: RAW }, [/is not valid/, /jest nieprawidłowy/]],
   conflict: [{ code: 'conflict', message: RAW }, [/changed/, /zmieniło/]],
   file_unreadable: [{ code: 'file_unreadable', translation_key: 'sentence_file_unreadable', translation_placeholders: { file: 'custom_sentences/en/ha_sentence_manager_A.yaml' }, message: RAW },
-    [/cannot read the sentence file custom_sentences\/en\/ha_sentence_manager_A\.yaml.*Correct or delete/, /nie może odczytać pliku ze zdaniami custom_sentences\/en\/ha_sentence_manager_A\.yaml.*Popraw ten plik lub usuń/]],
+    [/cannot read the sentence file custom_sentences\/en\/ha_sentence_manager_A\.yaml.*permissions of this file.*Deleting the file also deletes its sentences/, /nie może odczytać pliku ze zdaniami custom_sentences\/en\/ha_sentence_manager_A\.yaml.*Sprawdź uprawnienia do tego pliku.*Usunięcie pliku usuwa też jego zdania/]],
   not_loaded: [{ code: 'not_loaded', translation_key: 'not_loaded', message: RAW }, [/is not loaded/, /nie jest załadowany/]],
   failed: [null, FILE],
   'lost, number': [3, LOST],
@@ -379,27 +379,262 @@ for (const [index, language] of ['en', 'pl'].entries()) test(`an entry deleted e
   assert.equal(f.card.sentences.length, 0, 'the row is gone from the screen');
 });
 
-test('a lost connection or another tab does not empty an open entry', async t => {
+test('a lost connection or the phone toolbar does not empty an open entry', async t => {
   const f = await setup(t, [OPEN]);
-  f.tab('editor');
   f.card.editSentence('id-1');
-  MINE.response(f);
-  f.tab('editor');
-  assert.equal(f.$('#response-input').value, 'old', 'read again');
   MINE.response(f);
   INTERRUPTIONS.offline(f);
   assert.equal(f.$('#response-input').value, 'mine');
   f.card.panel = { title: 'Sentence Manager' };
   f.card.narrow = true;
-  assert.ok(f.$('#response-input'));
-  assert.equal(f.$('#response-input').value, 'mine', 'also when the phone toolbar appears');
+  assert.equal(f.$('#response-input').value, 'mine');
+});
+
+// ---- an unsaved draft: kind of draft × event
+const form = f => ({ editing: f.card.editingId, trigger: f.$('#trigger-input').value, intent: f.$('#intent-input').value,
+  response: f.$('#response-input').value, slots: [...f.card.shadowRoot.querySelectorAll('.slot-input')].map(input => [input.dataset.slotName, input.value]) });
+const EMPTY = { editing: null, trigger: '', intent: '', response: '', slots: [] };
+const DRAFTS = {
+  new: { open: f => {
+    f.tab('editor');
+    f.window.prompt = () => 'room';
+    f.$('#add-slot-btn').click();
+    f.$('#trigger-input').value = 'draft';
+    f.$('#intent-input').value = 'A';
+    f.$('#response-input').value = 'r';
+    f.$('.slot-input').value = 'area';
+  }, form: { editing: null, trigger: 'draft', intent: 'A', response: 'r', slots: [['room', 'area']] } },
+  edit: { open: f => { f.card.editSentence('id-1'); MINE.response(f); f.card.shadowRoot.querySelectorAll('.remove-slot-btn')[1].click(); },
+    form: { editing: 'id-1', trigger: 'one', intent: 'A', response: 'mine', slots: [['a', '1']] } },
+  empty: { open: f => f.tab('editor'), form: EMPTY },
+};
+const OTHER = entry({ sentences: ['other'], response: 'x' });
+const refresh = f => f.card._reloadFromApi({ preserveDrafts: true, background: true });
+// Each runs with the Editor open and with another tab open.
+const KEEPS = {
+  'nothing else': () => {},
+  'a refresh of the list': async f => { f.put(entry({ sentences: ['later'] })); await refresh(f); },
+  'a change of this entry elsewhere': async f => { Object.assign(f.server.items[0], { slots: { a: 'theirs', b: '2' }, revision: 'other' }); await refresh(f); },
+  'a deletion elsewhere': async f => { f.server.items.shift(); await refresh(f); },
+  'an import': f => f.card.importFromYaml(list(names)),
+  'another interface language': f => { f.card.hass = { ...f.hass, language: 'pl' }; },
+  'a lost connection': f => INTERRUPTIONS.offline(f),
+  'a click on the same tab': f => f.$('.tab-btn.active').click(),
+};
+for (const [kind, draft] of Object.entries(DRAFTS)) for (const [event, run] of Object.entries(KEEPS)) for (const away of [false, true]) {
+  test(`the ${kind} draft stays: ${event}, ${away ? 'another tab open' : 'Editor open'}`, async t => {
+    const f = await setup(t, [OPEN, OTHER]);
+    draft.open(f);
+    if (away) f.tab('list');
+    await run(f);
+    if (away) f.tab('editor');
+    assert.deepEqual(form(f), draft.form);
+    if (event === 'another interface language' && kind !== 'empty') assert.equal(f.$('.remove-slot-btn').textContent, 'Usuń');
+  });
+}
+
+for (const away of [false, true]) for (const [kind, draft] of Object.entries(DRAFTS)) {
+  const where = away ? 'another tab opened meanwhile' : 'Editor open';
+  test(`the ${kind} draft and saving: gone after success, kept after a failure (${where})`, async t => {
+    const f = await setup(t, [OPEN, OTHER]);
+    draft.open(f);
+    if (away) { f.tab('list'); f.tab('editor'); }
+    if (kind === 'empty') {
+      await f.card.saveSentence();
+      assert.match(f.notices.at(-1)[0], /are required/);
+      assert.equal(f.count('create'), 0);
+      return;
+    }
+    const command = kind === 'new' ? 'create' : 'update';
+    const save = async () => {
+      const run = f.card.saveSentence();
+      if (away) f.tab('list');
+      await run;
+      if (away) f.tab('editor');
+    };
+    f.server.fault = { command, error: { code: `${command}_failed`, message: RAW } };
+    await save();
+    assert.deepEqual(form(f), draft.form);
+    f.server.fault = null;
+    await save();
+    assert.deepEqual(form(f), EMPTY);
+    assert.deepEqual(kind === 'new' ? f.content()[2] : f.content()[0], kind === 'new'
+      ? entry({ sentences: ['draft'], slots: { room: 'area' }, response: 'r' }) : { ...OPEN, slots: { a: '1' }, response: 'mine' });
+    assert.equal(f.content().length, kind === 'new' ? 3 : 2);
+  });
+
+  test(`the ${kind} draft ends with Clear, New and another entry (${where})`, async t => {
+    const ends = {
+      clear: f => f.$('#clear-btn').click(),
+      new: f => f.$('#new-sentence-btn').click(),
+    };
+    for (const end of Object.values(ends)) {
+      const f = await setup(t, [OPEN, OTHER]);
+      draft.open(f);
+      if (away) { f.tab('list'); f.tab('editor'); }
+      end(f);
+      assert.deepEqual(form(f), EMPTY);
+      f.tab('list');
+      f.tab('editor');
+      assert.deepEqual(form(f), EMPTY);
+    }
+    const f = await setup(t, [OPEN, OTHER]);
+    draft.open(f);
+    if (away) f.tab('list');
+    f.card.editSentence('id-2');
+    const other = { editing: 'id-2', trigger: 'other', intent: 'A', response: 'x', slots: [] };
+    assert.deepEqual(form(f), other);
+    f.tab('list');
+    f.tab('editor');
+    assert.deepEqual(form(f), other);
+  });
+
+  for (const [change, user] of Object.entries({ account: { id: 'other', is_admin: true }, role: { id: 'admin', is_admin: false } })) {
+    test(`the ${kind} draft is gone after another ${change} (${where})`, async t => {
+      const f = await setup(t, [OPEN, OTHER]);
+      draft.open(f);
+      if (away) f.tab('list');
+      f.card.hass = { ...f.hass, user };
+      await wait(5);
+      assert.doesNotMatch(f.card.shadowRoot.innerHTML, /draft/);
+      f.card.hass = { ...f.hass, user: { ...user, is_admin: true } };
+      await wait(5);
+      f.tab('editor');
+      assert.deepEqual(form(f), EMPTY);
+      // The new session keeps its own draft.
+      f.$('#trigger-input').value = 'second';
+      f.tab('list');
+      f.tab('editor');
+      assert.equal(f.$('#trigger-input').value, 'second');
+    });
+  }
+}
+
+test('opening the same entry again keeps its draft; after a conflict it shows the current value', async t => {
+  const f = await setup(t, [OPEN]);
+  DRAFTS.edit.open(f);
   f.tab('list');
-  f.tab('editor');
-  assert.equal(f.$('#trigger-input').value, 'one');
-  assert.equal(f.card.shadowRoot.querySelectorAll('.slot-input').length, 2);
-  MINE.sentences(f);
+  f.card.editSentence('id-1');
+  assert.deepEqual(form(f), DRAFTS.edit.form);
+  Object.assign(f.server.items[0], { response: 'theirs', revision: 'other' });
+  await refresh(f);
   await f.card.saveSentence();
-  assert.deepEqual(f.content()[0], { ...OPEN, sentences: MINE_SAVED.sentences });
+  assert.match(f.notices.at(-1)[0], /Open the entry again/);
+  f.tab('list');
+  f.card.editSentence('id-1');
+  assert.deepEqual(form(f), { ...DRAFTS.edit.form, response: 'theirs', slots: [['a', '1'], ['b', '2']] });
+});
+
+test('a card configured without the Editor drops the draft', async t => {
+  const f = await setup(t, [OPEN]);
+  DRAFTS.edit.open(f);
+  f.card.setConfig({ type: 'custom:ha-sentence-manager', tabs: ['list'] });
+  f.card.setConfig({ type: 'custom:ha-sentence-manager', tabs: ['list', 'editor'] });
+  f.tab('editor');
+  assert.deepEqual(form(f), EMPTY);
+});
+
+// ---- leaving the dashboard, or another session, while an import runs
+for (const first of ['import', 'import to editor']) for (const [language, text] of [['en', /interrupted\. Confirmed as saved: (\d) of 6\. Import again/], ['pl', /Import przerwano\. Potwierdzono zapis (\d) z 6\. Zaimportuj ponownie/]])
+  for (const back of ['before', 'after']) test(`${first}: the dashboard left and opened again ${back} the last reply (${language})`, async t => {
+    const f = await setup(t, [], { language });
+    f.tab(first === 'import' ? 'export' : 'ha-sentences');
+    let release;
+    f.server.gate = { command: 'create', promise: null };
+    let writes = 0;
+    Object.defineProperty(f.server.gate, 'promise', { get: () => ++writes < 3 ? null : new Promise(done => { release = done; }) });
+    if (first !== 'import') f.paste(haFile(names));
+    const run = first === 'import' ? f.card.importFromYaml(list(names)) : f.card._importHaSentencesToEditor();
+    while (!release) await wait(2);
+    f.card.remove();
+    await wait(5);
+    const open = async () => {
+      f.window.document.body.append(f.card);
+      f.card.hass = { ...f.hass };
+      await wait(5);
+      f.tab('export');
+    };
+    if (back === 'before') await open();
+    f.server.gate = null;
+    release();
+    await run;
+    if (back === 'after') { assert.equal(f.notices.length, 0); await open(); }
+    await wait(30);
+    f.card.hass = { ...f.hass };
+    await wait(10);
+    assert.equal(f.$('#import-yaml-btn').disabled, false);
+    assert.equal(f.notices.length, 1, 'said once');
+    assert.equal(Number(text.exec(f.notices[0][0])[1]), 3);
+    assert.equal(f.content().length, 3);
+    assert.equal(f.card.sentences.length, 3);
+    assert.equal(f.count('reload'), 1);
+  });
+
+for (const first of ['import', 'import to editor']) for (const who of ['account', 'role']) test(`${first}: another ${who} while it runs`, async t => {
+  const f = await setup(t);
+  f.tab('export');
+  if (first !== 'import') f.paste(haFile(names));
+  const run = first === 'import' ? f.card.importFromYaml(list(names)) : f.card._importHaSentencesToEditor();
+  await wait(6);
+  f.card.hass = { ...f.hass, user: who === 'account' ? { id: 'other', is_admin: true } : { id: 'admin', is_admin: false } };
+  await run;
+  await wait(20);
+  assert.equal(f.count('reload'), 0);
+  if (who === 'account') {
+    assert.deepEqual(f.notices, []);
+    assert.equal(f.$('#import-yaml-btn').disabled, false);
+    f.card.hass = { ...f.hass };
+    await wait(20);
+    assert.deepEqual(f.notices, [], 'not later either');
+  } else {
+    assert.equal(f.notices.length, 1);
+    assert.match(f.notices[0][0], /Confirmed as saved: \d of 6\. Only an administrator can finish it\./);
+  }
+});
+
+// ---- a lost reply with other entries in the same file: their revision changes too
+for (const [index, language] of ['en', 'pl'].entries()) for (const answer of ['conflict', 'not found']) test(`a deletion whose reply got lost, then ${answer} (${language})`, async t => {
+  const f = await setup(t, [entry(), OTHER], { language });
+  f.server.fault = { command: 'delete', error: 3, saved: true };
+  await f.card.deleteSentence('id-1');
+  assert.equal(f.count('reload'), 0);
+  f.server.fault = answer === 'conflict' ? { command: 'delete', error: { code: 'conflict', message: RAW } } : null;
+  await f.card.deleteSentence('id-1');
+  assert.equal(f.count('reload'), 1);
+  assert.match(f.notices.at(-1)[0], [/^Sentence deleted\./, /^Zdanie usunięte\./][index]);
+  assert.equal(f.notices.length, 2);
+  assert.deepEqual(f.card.sentences.map(item => item.id), ['id-2']);
+});
+
+for (const [index, language] of ['en', 'pl'].entries()) test(`a refused change says that the list is already refreshed (${language})`, async t => {
+  const f = await setup(t, [OPEN, OTHER], { language });
+  const text = [/list has already been refreshed, so just try again/, /Lista została już odświeżona, wystarczy spróbować ponownie/][index];
+  f.card.editSentence('id-1');
+  MINE.response(f);
+  f.server.fault = { command: 'update', error: 3, saved: true };
+  await f.card.saveSentence();
+  f.server.fault = null;
+  await f.card.saveSentence();
+  assert.match(f.notices.at(-1)[0], text);
+  await f.card.saveSentence();
+  assert.match(f.notices.at(-1)[0], [/^Sentence saved/, /^Zdanie zapisane/][index]);
+  // Not when the list could not be read.
+  f.server.items[1].revision = 'other';
+  const call = f.hass.callWS;
+  f.card.hass = { ...f.hass, callWS: message => message.type.endsWith('/list') ? Promise.reject(3) : call(message) };
+  await f.card.deleteSentence('id-2');
+  assert.match(f.notices.at(-1)[0], [/Reload the list and try again/, /Odśwież listę i spróbuj ponownie/][index]);
+});
+
+for (const [index, language] of ['en', 'pl'].entries()) test(`the small tile after a lost connection speaks about Assist (${language})`, async t => {
+  const f = await setup(t, [], { language });
+  f.card.setConfig({ type: 'custom:ha-sentence-manager', variant: 'tile' });
+  f.card.hass = { ...f.hass, services: { ha_sentence_manager: { reload: {} } }, callService: () => Promise.reject(3) };
+  const shown = [];
+  f.card.addEventListener('hass-notification', event => shown.push(event.detail.message));
+  await f.card._smallReload();
+  assert.deepEqual(shown, [['The sentences could not be reloaded. The connection to Home Assistant was lost. When it is back, reload the sentences in Assist again.',
+    'Nie udało się przeładować zdań. Połączenie z Home Assistant zostało przerwane. Gdy wróci, przeładuj zdania w Assist ponownie.'][index]]);
 });
 
 test('a sentence typed in the editor survives the end of an import', async t => {

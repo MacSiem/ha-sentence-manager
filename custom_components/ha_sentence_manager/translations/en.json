@@ -162,7 +162,7 @@
       "message": "“{sentence}” is not a valid Assist sentence template. Check that every opening bracket has a matching closing bracket."
     },
     "sentence_file_unreadable": {
-      "message": "Home Assistant cannot read the file {file}, so nothing was changed. Correct or delete this file, then try again."
+      "message": "Home Assistant cannot read the file {file}, so nothing was changed. Check the permissions of this file and correct its content, then try again. Deleting the file also deletes its sentences."
     },
     "sentence_files_failed": {
       "message": "Home Assistant could not read or write the sentence files, so nothing was changed. Check the free disk space and the permissions of the custom_sentences folder, then try again."
