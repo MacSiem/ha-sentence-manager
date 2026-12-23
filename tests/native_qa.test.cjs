@@ -20,7 +20,7 @@ test('failed first list renders an explicit error and read-only retry restores r
  try {
   card.currentTab='list';hass.callWS=async()=>{throw new Error('QA read unavailable');};
   await card._reloadFromApi();
-  assert.match(card.shadowRoot.querySelector('[role="alert"]')?.textContent || '',/QA read unavailable/);
+  assert.match(card.shadowRoot.querySelector('[role="alert"]')?.textContent || '',/Home Assistant reported an error/);
   assert.doesNotMatch(card.shadowRoot.textContent,/No sentences yet/);
   card.shadowRoot.querySelector('[data-tab="editor"]').click();
   card.shadowRoot.querySelector('[data-tab="list"]').click();

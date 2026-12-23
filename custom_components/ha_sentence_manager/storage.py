@@ -15,15 +15,15 @@ from the snapshot matching the current YAML. Missing metadata receives
 fresh IDs; unchanged manually reordered rows retain their IDs.
 
 All filesystem operations go through ``hass.async_add_executor_job`` so
-the event loop is never blocked. Reads are defensive: missing
-directories, missing files and corrupt YAML degrade to "empty" rather
-than raising.
+the event loop is never blocked. Lists are defensive: a missing directory
+or file is "empty", and a file that cannot be read is left out and named in
+the log. A change to such a file is refused before anything is written.
 """
 
 from __future__ import annotations
 
 import contextlib
-import glob
+import json
 from collections import Counter
 from decimal import Decimal
 from functools import wraps
@@ -34,9 +34,10 @@ import os
 import stat
 import tempfile
 import threading
+import traceback
 import uuid
 from urllib.parse import quote, unquote
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import TYPE_CHECKING, Any
 
 import yaml
@@ -62,6 +63,48 @@ _ANY_REVISION = object()
 
 class SentenceConflictError(RuntimeError):
     """The YAML file changed since the card last read it."""
+
+
+class SentenceFolderError(ValueError):
+    """The ``custom_sentences`` folder or a path in it cannot be used."""
+
+
+class InvalidEntryError(ValueError):
+    """A refused entry; the message is a fixed text without the entry itself."""
+
+
+class SentenceFileError(ValueError):
+    """A sentence file exists but cannot be read, so it must not be changed.
+
+    ``problem`` names the kind of error and the place, never the content.
+    ``structure`` tells a readable file with a wrong layout from the others.
+    """
+
+    translation_key = "sentence_file_unreadable"
+
+    def __init__(
+        self, path: str, problem: str, version: str = "unreadable", *, structure: bool = False
+    ) -> None:
+        self.path = path
+        self.problem = problem
+        self.version = version
+        self.structure = structure
+        shown = "/".join(path.split(os.sep)[-3:])
+        self.placeholders = {"file": shown}
+        super().__init__(f"Could not read managed sentences: {shown} ({problem})")
+
+
+def error_place(err: BaseException) -> str:
+    """Return the kind of an error and the line of code, without its message.
+
+    The message of an error may quote sentences, so it is not logged.
+    """
+    frames = traceback.extract_tb(err.__traceback__)
+    if not frames:
+        return type(err).__name__
+    own = [frame for frame in frames if os.path.dirname(frame.filename) == os.path.dirname(__file__)]
+    frame = (own or frames)[-1]
+    return f"{type(err).__name__} at {os.path.basename(frame.filename)}:{frame.lineno} in {frame.name}"
 
 
 class InvalidSentenceError(ValueError):
@@ -141,9 +184,27 @@ MAX_SLOT_DEPTH = 8
 _MAX_SAFE_INTEGER = 2**53 - 1
 
 
-# Everything PyYAML raises for a file it cannot turn into data: also an impossible date
-# (2026-13-45), which is a plain ValueError, and nesting beyond the recursion limit.
-_UNREADABLE = (yaml.YAMLError, ValueError, OverflowError, RecursionError, OSError)
+class _Loader(yaml.SafeLoader):
+    """The safe loader; a value it cannot build also carries its place.
+
+    PyYAML raises plain Python errors of many kinds for such values
+    (``2026-13-45``, ``!!bool x``, ``!!int ""``).
+    """
+
+    def construct_object(self, node: Any, deep: bool = False) -> Any:
+        try:
+            return super().construct_object(node, deep)
+        except (yaml.YAMLError, RecursionError):
+            raise
+        except Exception as err:
+            if not hasattr(err, "problem_mark"):
+                err.problem_mark = node.start_mark
+            raise
+
+
+def _check_text(value: Any) -> None:
+    """Raise ``ValueError`` for text that cannot be sent as JSON (a lone surrogate)."""
+    json.dumps(value, ensure_ascii=False, default=str).encode("utf-8")
 
 
 def _is_card_float(value: int) -> bool:
@@ -175,7 +236,7 @@ def plain_slot_value(value: Any, depth: int = 0, *, from_card: bool = False) -> 
         return float(value) if math.isfinite(value) else str(value)
     if isinstance(value, (list, tuple, dict)):
         if depth >= MAX_SLOT_DEPTH:
-            raise ValueError("slot value is nested too deeply")
+            raise InvalidEntryError("slot value is nested too deeply")
         if isinstance(value, dict):
             return {
                 str(key): plain_slot_value(item, depth + 1, from_card=from_card)
@@ -314,7 +375,7 @@ class SentenceStorage:
         slots = dict(payload.get("slots") or {})
         response = str(payload.get("response") or "")
         if not language or not intent or not sentences:
-            raise ValueError("language, intent, and non-empty sentences are required")
+            raise InvalidEntryError("language, intent, and non-empty sentences are required")
 
         sentence_id = f"{quote(language, safe='')}:{quote(intent, safe='')}:v2_{uuid.uuid4().hex[:8]}"
         await self.hass.async_add_executor_job(
@@ -381,7 +442,7 @@ class SentenceStorage:
         """Absolute path to the ``custom_sentences`` directory."""
         path = self.hass.config.path(CUSTOM_SENTENCES_DIR_NAME)
         if os.path.islink(path):
-            raise ValueError("custom_sentences root must not be a symlink")
+            raise SentenceFolderError("custom_sentences root must not be a symlink")
         return os.path.realpath(path)
 
     @staticmethod
@@ -395,7 +456,7 @@ class SentenceStorage:
             or "\\" in value
             or "\x00" in value
         ):
-            raise ValueError(f"invalid {label}")
+            raise InvalidEntryError(f"invalid {label}")
         return value
 
     def _lang_dir(self, language: str) -> str:
@@ -403,7 +464,7 @@ class SentenceStorage:
         safe_language = self._validate_path_component(language, "language")
         language_dir = os.path.realpath(os.path.join(root, safe_language))
         if os.path.commonpath((root, language_dir)) != root:
-            raise ValueError("language path escapes custom_sentences")
+            raise SentenceFolderError("language path escapes custom_sentences")
         return language_dir
 
     def _path_for(self, language: str, intent: str) -> str:
@@ -413,7 +474,7 @@ class SentenceStorage:
             os.path.join(self._lang_dir(language), f"{FILE_PREFIX}{safe_intent}.yaml")
         )
         if os.path.commonpath((root, path)) != root:
-            raise ValueError("sentence path escapes custom_sentences")
+            raise SentenceFolderError("sentence path escapes custom_sentences")
         return path
 
     def _meta_path_for(self, language: str, intent: str) -> str:
@@ -426,7 +487,7 @@ class SentenceStorage:
             )
         )
         if os.path.commonpath((root, path)) != root:
-            raise ValueError("metadata path escapes custom_sentences")
+            raise SentenceFolderError("metadata path escapes custom_sentences")
         return path
 
     @staticmethod
@@ -463,41 +524,121 @@ class SentenceStorage:
             self._reported[path] = version
             _LOGGER.warning(message, *args)
 
-    def _load_with_revision(
-        self, path: str, *, require_complete: bool = False
-    ) -> tuple[dict[str, Any] | None, str | None]:
-        """Parse the same bytes whose digest is sent to the card."""
-        raw = None
+    def _report(self, err: SentenceFileError) -> None:
+        """Name a file that was left out in the log, once per version."""
+        self._warn_once(err.path, err.version, "Failed to load %s: %s", err.path, err.problem)
+
+    def _load_with_revision(self, path: str) -> tuple[dict[str, Any] | None, str | None]:
+        """Parse the same bytes whose digest is sent to the card.
+
+        Returns ``(None, None)`` for a missing file and an empty dict for an
+        empty one. Raises :class:`SentenceFileError` for a file that exists but
+        cannot be read, so that nothing overwrites it.
+        """
         try:
             with open(path, "rb") as handle:
                 raw = handle.read()
-            loaded = yaml.safe_load(raw)
         except FileNotFoundError:
             self._reported.pop(path, None)
             return None, None
-        except _UNREADABLE as err:
-            if require_complete:
-                # The YAML error quotes the file, so it is not chained.
-                raise ValueError("Could not read managed sentences") from None
-            version = hashlib.sha256(raw).hexdigest() if raw is not None else f"unreadable: {err}"
-            self._warn_once(path, version, "Failed to load %s: %s", path, _load_error_text(raw, err))
-            return None, None
+        except OSError as err:
+            if not os.path.lexists(path):  # For example a name that is too long.
+                raise
+            kind = type(err).__name__
+            raise SentenceFileError(path, kind, f"unreadable: {kind}") from None
         revision = hashlib.sha256(raw).hexdigest()
+        try:
+            loaded = yaml.load(raw, Loader=_Loader)  # noqa: S506 - a SafeLoader
+        except Exception as err:  # noqa: BLE001 - PyYAML raises many kinds
+            # The error quotes the file, so it is not chained.
+            raise SentenceFileError(path, _load_error_text(raw, err), revision) from None
+        if loaded is None:
+            loaded = {}
         if not isinstance(loaded, dict):
-            if require_complete:
-                raise ValueError("Invalid managed sentence file")
-            self._warn_once(path, revision, "Unexpected top-level YAML shape in %s", path)
-            return None, None
+            raise SentenceFileError(path, "the file is not a mapping", revision, structure=True)
         if self._reported.get(path) != revision:
             self._reported.pop(path, None)
         return loaded, revision
 
     def _safe_load(self, path: str) -> dict[str, Any] | None:
         """Load a YAML file, returning ``None`` on missing/corrupt files."""
-        return self._load_with_revision(path)[0]
+        try:
+            return self._load_with_revision(path)[0]
+        except SentenceFileError as err:
+            self._report(err)
+            return None
 
-    def _dump(self, path: str, data: dict[str, Any], expected_revision: str | None | object = _ANY_REVISION) -> None:
-        """Atomically rewrite a YAML file with the supplied data."""
+    @staticmethod
+    def _intents_of(path: str, loaded: dict[str, Any], revision: str | None) -> dict[Any, Any]:
+        """Return the intents of a loaded file, or refuse a wrong layout."""
+        intents = loaded.get("intents")
+        if intents is None:
+            return {}
+        if not isinstance(intents, dict):
+            raise SentenceFileError(path, "intents is not a mapping", revision or "", structure=True)
+        return intents
+
+    @staticmethod
+    def _data_of(path: str, block: Any, revision: str | None) -> list[Any]:
+        """Return the entries of one intent, or refuse a wrong layout."""
+        data = block.get("data") if isinstance(block, dict) else block
+        if data is None:
+            return []
+        if not isinstance(data, list) or not isinstance(block, dict):
+            raise SentenceFileError(
+                path, "an intent has no list of entries", revision or "", structure=True
+            )
+        return data
+
+    @staticmethod
+    def _key_of(intents: dict[Any, Any], intent: str) -> Any:
+        """Return the key as written: a hand-edited ``123:`` is a number."""
+        return next((key for key in intents if str(key) == intent), intent)
+
+    def _managed_files(self, language: str | None = None) -> Iterator[tuple[str, str]]:
+        """Yield ``(language, path)`` of every managed file.
+
+        A language folder that cannot be listed is yielded itself, so that it
+        counts as unreadable instead of as empty.
+        """
+        root = self._root()
+        if not os.path.isdir(root):
+            return
+        if language is not None:
+            languages = [language] if os.path.isdir(self._lang_dir(language)) else []
+        else:
+            languages = sorted(
+                name for name in os.listdir(root) if os.path.isdir(os.path.join(root, name))
+            )
+        for lang in languages:
+            try:
+                folder = self._lang_dir(lang)
+            except ValueError:
+                continue
+            try:
+                names = sorted(os.listdir(folder))
+            except FileNotFoundError:
+                continue
+            except OSError:
+                yield lang, folder
+                continue
+            for name in names:
+                if not name.startswith(FILE_PREFIX) or not name.endswith(".yaml"):
+                    continue
+                path = os.path.join(folder, name)
+                if os.path.commonpath((root, os.path.realpath(path))) != root:
+                    self._warn_once(path, "outside", "Skipping sentence path outside custom_sentences")
+                    continue
+                yield lang, path
+
+    @staticmethod
+    def _render(data: dict[str, Any], stream: Any = None) -> str | None:
+        return yaml.safe_dump(
+            data, stream, default_flow_style=False, sort_keys=False, allow_unicode=True,
+        )
+
+    def _dump(self, path: str, data: dict[str, Any] | str, expected_revision: str | None | object = _ANY_REVISION) -> None:
+        """Atomically rewrite a YAML file with the supplied data or text."""
         directory = os.path.dirname(path)
         os.makedirs(directory, exist_ok=True)
         temporary = None
@@ -511,10 +652,10 @@ class SentenceStorage:
                     os.fchmod(handle.fileno(), stat.S_IMODE(os.stat(path).st_mode))
                 except FileNotFoundError:
                     pass
-                yaml.safe_dump(
-                    data, handle, default_flow_style=False,
-                    sort_keys=False, allow_unicode=True,
-                )
+                if isinstance(data, str):
+                    handle.write(data)
+                else:
+                    self._render(data, handle)
                 handle.flush()
                 os.fsync(handle.fileno())
             if expected_revision is not _ANY_REVISION and self._file_revision(path) != expected_revision:
@@ -527,16 +668,6 @@ class SentenceStorage:
                     os.unlink(temporary)
 
     # ---------------------------------------------------------------- metadata helpers
-
-    def _load_meta(self, meta_path: str) -> list[str]:
-        """Return the ``ids`` list from a sidecar; empty list when absent."""
-        loaded = self._safe_load(meta_path)
-        if not loaded:
-            return []
-        ids = loaded.get("ids") or []
-        if not isinstance(ids, list):
-            return []
-        return [str(x) for x in ids]
 
     def _dump_meta(self, meta_path: str, ids: list[str] | dict[str, Any]) -> None:
         """Persist IDs or a recoverable before/after metadata snapshot."""
@@ -551,25 +682,44 @@ class SentenceStorage:
     @staticmethod
     def _fingerprints(data: list[Any]) -> list[str]:
         """Identify unchanged entries without copying sentence text to metadata."""
-        return [hashlib.sha256(yaml.safe_dump(entry, sort_keys=True, allow_unicode=True).encode()).hexdigest()
-                for entry in data]
+        result = []
+        for number, entry in enumerate(data, 1):
+            try:
+                text = yaml.safe_dump(entry, sort_keys=True, allow_unicode=True)
+                result.append(hashlib.sha256(text.encode()).hexdigest())
+            except Exception as err:
+                err.entry_number = number
+                raise
+        return result
+
+    @staticmethod
+    def _entry_error(path: str, err: Exception, revision: str | None) -> SentenceFileError:
+        """Name the entry that cannot be handled, for example one nested too deeply."""
+        number = getattr(err, "entry_number", None)
+        place = f" in entry {number}" if number else ""
+        return SentenceFileError(path, f"{type(err).__name__}{place}", revision or "")
 
     def _ids_for(self, language: str, intent: str, data: list[Any], meta_path: str) -> tuple[list[str], bool]:
         """Recover the matching snapshot; retain IDs when unchanged rows move."""
         meta = self._safe_load(meta_path) or {}
+
+        def texts(snapshot, key):
+            # The ID file may have been edited by hand as well.
+            values = snapshot.get(key)
+            return [v if isinstance(v, str) else "" for v in values] if isinstance(values, list) else None
+
         fingerprints = self._fingerprints(data)
         candidates = [meta]
         if isinstance(meta.get("previous"), dict):
             candidates.append(meta["previous"])
         current_counts = Counter(fingerprints)
         def score(snapshot):
-            saved = snapshot.get("fingerprints")
-            return sum((current_counts & Counter(saved)).values()) if isinstance(saved, list) else -1
+            saved = texts(snapshot, "fingerprints")
+            return sum((current_counts & Counter(saved)).values()) if saved is not None else -1
         snapshot = max(candidates, key=score)
-        existing = snapshot.get("ids")
-        existing = existing if isinstance(existing, list) else []
-        saved = snapshot.get("fingerprints")
-        if not isinstance(saved, list):
+        existing = texts(snapshot, "ids") or []
+        saved = texts(snapshot, "fingerprints")
+        if saved is None:
             aligned, _ = self._aligned_ids(language, intent, data, existing)
         else:
             # Match unchanged rows first, then retain positional identity for
@@ -599,6 +749,48 @@ class SentenceStorage:
         """
         self._dump_meta(meta_path, {"ids": ids, "fingerprints": self._fingerprints(data),
                                   "previous": {"ids": previous_ids, "fingerprints": previous_fingerprints}})
+
+    def _commit(self, path: str, loaded: dict[str, Any], revision: str | None, meta_path: str,
+                ids: list[str], data: list[Any], previous_ids: list[str],
+                previous_fingerprints: list[str]) -> None:
+        """Write the new IDs, then the file. Neither changes if it cannot be written as YAML."""
+        try:
+            text = self._render(loaded)
+            self._fingerprints(data)
+        except OSError:
+            raise
+        except Exception as err:  # noqa: BLE001 - a file nested too deeply
+            raise self._entry_error(path, err, revision) from None
+        self._prepare_metadata(meta_path, ids, data, previous_ids, previous_fingerprints)
+        self._dump(path, text, expected_revision=revision)
+
+    def _identify(self, language: str, intent: str, path: str, data: list[Any], revision: str | None
+                  ) -> tuple[str, list[str], bool, list[str], list[dict[str, Any]]]:
+        """Return the ID file, the IDs, whether they are new, the fingerprints and the rows.
+
+        Lists and changes use the same reading, so a file that the list leaves
+        out is not changed either.
+        """
+        meta_path = self._meta_path_for(language, intent)
+        try:
+            aligned, dirty = self._ids_for(language, intent, data, meta_path)
+            fingerprints = self._fingerprints(data)
+            rows = []
+            for number, entry in enumerate(data, 1):
+                try:
+                    row = self._normalize(aligned[number - 1], language, intent, entry)
+                    if row is None:
+                        continue
+                    _check_text(row)
+                except Exception as err:
+                    err.entry_number = number
+                    raise
+                rows.append({**row, "revision": revision})
+            return meta_path, aligned, dirty, fingerprints, rows
+        except OSError:
+            raise
+        except Exception as err:  # noqa: BLE001 - one entry must not stop the list
+            raise self._entry_error(path, err, revision) from None
 
     @staticmethod
     def _remove_if_exists(path: str) -> None:
@@ -664,62 +856,54 @@ class SentenceStorage:
 
     # ---------------------------------------------------------------- list / get
 
+    def _rows_of(
+        self, language: str, path: str, intent: str, block: Any, revision: str | None
+    ) -> list[dict[str, Any]]:
+        """Return the rows of one intent; :class:`SentenceFileError` if that fails."""
+        data = self._data_of(path, block, revision)
+        try:
+            self._meta_path_for(language, intent)
+        except ValueError:
+            raise SentenceFileError(
+                path, "an intent name cannot be used", revision or "", structure=True
+            ) from None
+        meta_path, aligned, dirty, fingerprints, rows = self._identify(
+            language, intent, path, data, revision
+        )
+        if dirty:
+            # Persist newly-generated ids so subsequent reads are stable.
+            unwritable = f"{meta_path}#write"
+            try:
+                self._dump_meta(meta_path, {"ids": aligned, "fingerprints": fingerprints})
+                self._reported.pop(unwritable, None)
+            except OSError as err:
+                kind = type(err).__name__
+                self._warn_once(unwritable, kind, "Failed to save %s: %s", meta_path, kind)
+        return rows
+
     @_serialized_io
     def _list_all_sync(
         self, language: str | None, require_complete: bool = False
     ) -> list[dict[str, Any]]:
-        root = self._root()
-        if not os.path.isdir(root):
-            return []
-        if language is not None:
-            languages = [language] if os.path.isdir(self._lang_dir(language)) else []
-        else:
-            languages = sorted(
-                name
-                for name in os.listdir(root)
-                if os.path.isdir(os.path.join(root, name))
-            )
         out: list[dict[str, Any]] = []
-        for lang in languages:
+        for lang, path in self._managed_files(language):
             try:
-                pattern = os.path.join(self._lang_dir(lang), f"{FILE_PREFIX}*.yaml")
-            except ValueError:
+                loaded, revision = self._load_with_revision(path)
+                intents = self._intents_of(path, loaded or {}, revision)
+            except (SentenceFileError, OSError) as err:
+                if isinstance(err, OSError):
+                    err = SentenceFileError(path, type(err).__name__)
+                if require_complete:
+                    raise err from None
+                self._report(err)
                 continue
-            for path in sorted(glob.glob(pattern)):
-                if os.path.commonpath((root, os.path.realpath(path))) != root:
-                    self._warn_once(path, "outside", "Skipping sentence path outside custom_sentences")
-                    continue
-                loaded, revision = self._load_with_revision(path, require_complete=require_complete)
-                if not loaded:
-                    continue
-                intents = loaded.get("intents") or {}
-                if not isinstance(intents, dict):
+            for intent, block in intents.items():
+                try:
+                    out.extend(self._rows_of(lang, path, str(intent), block, revision))
+                except SentenceFileError as err:
                     if require_complete:
-                        raise ValueError("Invalid managed sentence intents")
-                    self._warn_once(path, revision, "Malformed intents block in %s", path)
-                    continue
-                for intent, block in intents.items():
-                    if not isinstance(block, dict):
-                        if require_complete:
-                            raise ValueError("Invalid managed sentence entries")
-                        continue
-                    data = (block or {}).get("data") or []
-                    if not isinstance(data, list):
-                        if require_complete:
-                            raise ValueError("Invalid managed sentence entries")
-                        continue
-                    meta_path = self._meta_path_for(lang, str(intent))
-                    aligned, dirty = self._ids_for(lang, str(intent), data, meta_path)
-                    if dirty:
-                        # Persist newly-generated ids so subsequent reads are stable.
-                        self._dump_meta(meta_path, {"ids": aligned, "fingerprints": self._fingerprints(data)})
-                    for idx, entry in enumerate(data):
-                        normalized = self._normalize(
-                            aligned[idx], lang, str(intent), entry
-                        )
-                        if normalized is not None:
-                            normalized["revision"] = revision
-                            out.append(normalized)
+                        raise
+                    self._report(err)
         return out
 
     @_serialized_io
@@ -729,38 +913,31 @@ class SentenceStorage:
         )
         entries = 0
         languages: set[str] = set()
-        root = self._root()
-        names = sorted(os.listdir(root)) if os.path.isdir(root) else []
-        for lang in names:
-            if not os.path.isdir(os.path.join(root, lang)):
-                continue
+        for lang, path in self._managed_files():
             try:
-                pattern = os.path.join(self._lang_dir(lang), f"{FILE_PREFIX}*.yaml")
-            except ValueError:
-                continue
-            for path in sorted(glob.glob(pattern)):
-                if os.path.commonpath((root, os.path.realpath(path))) != root:
-                    continue
-                try:
-                    with open(path, "rb") as handle:
-                        loaded = yaml.safe_load(handle.read())
-                except FileNotFoundError:
-                    continue
-                except _UNREADABLE:
-                    kinds["unreadable_file"] += 1
-                    languages.add(lang)
-                    continue
+                loaded, _ = self._load_with_revision(path)
+            except (SentenceFileError, OSError) as err:
+                structure = isinstance(err, SentenceFileError) and err.structure
+                kinds["invalid_structure" if structure else "unreadable_file"] += 1
                 languages.add(lang)
-                intents = loaded.get("intents") if isinstance(loaded, dict) else None
-                if not isinstance(intents, dict):
+                continue
+            if loaded is None:
+                continue
+            languages.add(lang)
+            # Assist skips a file without intents, but not one with ``intents:`` left empty.
+            intents = loaded.get("intents", {})
+            if not isinstance(intents, dict):
+                kinds["invalid_structure"] += 1
+                continue
+            for intent, block in intents.items():
+                data = block.get("data") if isinstance(block, dict) else None
+                if not isinstance(data, list):
                     kinds["invalid_structure"] += 1
                     continue
-                for block in intents.values():
-                    data = block.get("data") if isinstance(block, dict) else None
-                    if not isinstance(data, list):
-                        kinds["invalid_structure"] += 1
-                        continue
+                try:
+                    self._fingerprints(data)
                     for entry in data:
+                        _check_text(self._normalize("", lang, str(intent), entry))
                         sentences = entry.get("sentences") if isinstance(entry, dict) else None
                         if not isinstance(sentences, list) or not sentences:
                             kinds["invalid_structure"] += 1
@@ -771,6 +948,8 @@ class SentenceStorage:
                                 validate_sentence_templates([sentence])
                             except InvalidSentenceError as err:
                                 kinds[err.translation_key] += 1
+                except Exception:  # noqa: BLE001 - the list leaves this intent out as well
+                    kinds["unreadable_file"] += 1
         return {
             "entries": entries,
             "errors": sum(kinds.values()),
@@ -784,26 +963,19 @@ class SentenceStorage:
     ) -> dict[str, Any] | None:
         path = self._path_for(language, intent)
         loaded, revision = self._load_with_revision(path)
-        if not loaded:
-            return None
-        block = (loaded.get("intents") or {}).get(intent) or {}
-        data = block.get("data") or []
-        if not isinstance(data, list):
-            return None
-        meta_path = self._meta_path_for(language, intent)
-        aligned, dirty = self._ids_for(language, intent, data, meta_path)
-        if dirty:
-            self._dump_meta(meta_path, {"ids": aligned, "fingerprints": self._fingerprints(data)})
-        for idx, entry in enumerate(data):
-            if aligned[idx] != sentence_id:
-                continue
-            normalized = self._normalize(sentence_id, language, intent, entry)
-            if normalized is not None:
-                normalized["revision"] = revision
-                return normalized
-        return None
+        intents = self._intents_of(path, loaded or {}, revision)
+        block = intents.get(self._key_of(intents, intent))
+        rows = self._rows_of(language, path, intent, block, revision)
+        return next((row for row in rows if row["id"] == sentence_id), None)
 
     # ---------------------------------------------------------------- create / update / delete
+
+    @staticmethod
+    def _refuse_unusable_text(entry: dict[str, Any]) -> None:
+        try:
+            _check_text(entry)
+        except ValueError:
+            raise InvalidEntryError("the entry has a character that cannot be saved") from None
 
     @_serialized_io
     def _create_sync(
@@ -818,23 +990,25 @@ class SentenceStorage:
         sentences = validate_sentence_templates(sentences)
         path = self._path_for(language, intent)
         loaded, revision = self._load_with_revision(path)
-        loaded = loaded or {"language": language, "intents": {}}
+        loaded = loaded or {"language": language}
         loaded.setdefault("language", language)
-        intents = loaded.setdefault("intents", {})
-        block = intents.setdefault(intent, {"data": []})
-        data = block.setdefault("data", [])
-        meta_path = self._meta_path_for(language, intent)
-        ids, _ = self._ids_for(language, intent, data, meta_path)
-        previous_fingerprints = self._fingerprints(data)
+        intents = loaded["intents"] = self._intents_of(path, loaded, revision)
+        key = self._key_of(intents, intent)
+        data = self._data_of(path, intents.get(key), revision)
+        block = intents[key] = intents.get(key) or {}
+        block["data"] = data
+        meta_path, ids, _, previous_fingerprints, _ = self._identify(
+            language, intent, path, data, revision
+        )
         entry: dict[str, Any] = {
             "sentences": [str(s) for s in sentences],
             "slots": plain_slots(slots),
         }
         if response:
             entry["response"] = response
+        self._refuse_unusable_text(entry)
         data.append(entry)
-        self._prepare_metadata(meta_path, ids + [sentence_id], data, ids, previous_fingerprints)
-        self._dump(path, loaded, expected_revision=revision)
+        self._commit(path, loaded, revision, meta_path, ids + [sentence_id], data, ids, previous_fingerprints)
 
     @_serialized_io
     def _update_sync(
@@ -853,15 +1027,13 @@ class SentenceStorage:
         loaded, revision = self._load_with_revision(path)
         if not loaded:
             return False
+        intents = self._intents_of(path, loaded, revision)
+        data = self._data_of(path, intents.get(self._key_of(intents, intent)), revision)
+        meta_path, aligned, dirty, previous_fingerprints, _ = self._identify(
+            language, intent, path, data, revision
+        )
         if revision != expected_revision:
             raise SentenceConflictError("sentence YAML changed since preview; reload before editing")
-        block = (loaded.get("intents") or {}).get(intent) or {}
-        data = block.get("data") or []
-        if not isinstance(data, list):
-            return False
-        meta_path = self._meta_path_for(language, intent)
-        aligned, dirty = self._ids_for(language, intent, data, meta_path)
-        previous_fingerprints = self._fingerprints(data)
         for idx, entry in enumerate(data):
             if not isinstance(entry, dict) or aligned[idx] != sentence_id:
                 continue
@@ -883,11 +1055,11 @@ class SentenceStorage:
                     entry["response"] = str(response)
                 else:
                     entry.pop("response", None)
-            self._prepare_metadata(meta_path, aligned, data, aligned, previous_fingerprints)
-            self._dump(path, loaded, expected_revision=revision)
+            self._refuse_unusable_text({key: entry[key] for key in patch if key in entry})
+            self._commit(path, loaded, revision, meta_path, aligned, data, aligned, previous_fingerprints)
             return True
         if dirty:
-            self._dump_meta(meta_path, aligned)
+            self._dump_meta(meta_path, {"ids": aligned, "fingerprints": previous_fingerprints})
         return False
 
     @_serialized_io
@@ -898,15 +1070,14 @@ class SentenceStorage:
         loaded, revision = self._load_with_revision(path)
         if not loaded:
             return False
+        intents = self._intents_of(path, loaded, revision)
+        key = self._key_of(intents, intent)
+        data = self._data_of(path, intents.get(key), revision)
+        meta_path, aligned, _, previous_fingerprints, _ = self._identify(
+            language, intent, path, data, revision
+        )
         if revision != expected_revision:
             raise SentenceConflictError("sentence YAML changed since preview; reload before deleting")
-        intents = loaded.get("intents") or {}
-        block = intents.get(intent) or {}
-        data = block.get("data") or []
-        if not isinstance(data, list):
-            return False
-        meta_path = self._meta_path_for(language, intent)
-        aligned, _ = self._ids_for(language, intent, data, meta_path)
 
         new_data: list[Any] = []
         new_ids: list[str] = []
@@ -920,23 +1091,18 @@ class SentenceStorage:
         if not removed:
             return False
 
-        self._prepare_metadata(meta_path, new_ids, new_data, aligned, self._fingerprints(data))
-
         if new_data:
-            block["data"] = new_data
-            intents[intent] = block
-            loaded["intents"] = intents
-            self._dump(path, loaded, expected_revision=revision)
-            return True
-
-        # Last entry for this intent removed.
-        intents.pop(intent, None)
-        if intents:
-            loaded["intents"] = intents
-            self._dump(path, loaded, expected_revision=revision)
+            intents[key]["data"] = new_data
         else:
+            # Last entry for this intent removed.
+            intents.pop(key, None)
+        if intents:
+            self._commit(path, loaded, revision, meta_path, new_ids, new_data, aligned, previous_fingerprints)
+        else:
+            self._prepare_metadata(meta_path, new_ids, new_data, aligned, previous_fingerprints)
             if self._file_revision(path) != revision:
                 raise SentenceConflictError("sentence YAML changed during delete; reload before retrying")
             os.remove(path)
-        self._remove_if_exists(meta_path)
+        if not new_data:
+            self._remove_if_exists(meta_path)
         return True

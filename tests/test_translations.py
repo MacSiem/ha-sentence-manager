@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1] / "custom_components" / "ha_sentence_
 LANGUAGES = ("en", "pl")
 SUPPLIED = {
     "exceptions.sentence_not_found.message": {"sentence_id"},
+    "exceptions.sentence_file_unreadable.message": {"file"},
     "exceptions.invalid_sentence.message": {"error"},
     "exceptions.invalid_sentence_template.message": {"sentence"},
     "issues.validation_problem.description": {

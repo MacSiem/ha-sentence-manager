@@ -95,14 +95,19 @@ async function edit(t, change) {
   assert.equal(f.store.updated.length, 1);
   return f.store.updated[0];
 }
-const { sentences, slots, response } = plain(EDITED);
-test('saving an entry without changes sends the saved values', async t => {
-  assert.deepEqual(await edit(t, () => {}), { sentences, slots, response });
+const { slots } = plain(EDITED);
+test('saving an entry without changes sends nothing and says so', async t => {
+  const f = setup(t, [EDITED]);
+  await f.card._reloadFromApi({ refreshGroup: true });
+  f.card.editSentence('id-1');
+  await f.card.saveSentence();
+  assert.deepEqual(f.store.updated, []);
+  assert.match(f.notices.at(-1)[0], /Nothing was changed/);
 });
-test('changing one field leaves the others as saved', async t => {
-  assert.deepEqual(await edit(t, (root, slot) => { slot('level').value = '60'; }), { sentences, slots: { ...slots, level: '60' }, response });
-  assert.deepEqual(await edit(t, root => { root.querySelector('#response-input').value = ''; }), { sentences, slots, response: '' });
-  assert.deepEqual(await edit(t, root => { root.querySelector('#trigger-input').value = ' new '; }), { sentences: ['new', 'other'], slots, response });
+test('changing one field sends only that field', async t => {
+  assert.deepEqual(await edit(t, (root, slot) => { slot('level').value = '60'; }), { slots: { ...slots, level: '60' } });
+  assert.deepEqual(await edit(t, root => { root.querySelector('#response-input').value = ''; }), { response: '' });
+  assert.deepEqual(await edit(t, root => { root.querySelector('#trigger-input').value = ' new '; }), { sentences: ['new', 'other'] });
 });
 test('a cleared or added empty slot of a saved entry stays empty; a new entry still gets a type', async t => {
   assert.deepEqual((await edit(t, (root, slot, f) => {
@@ -177,14 +182,17 @@ test('the two imports share one lock and grey out both buttons', async t => {
     assert.equal(button('ha-sentences', '#import-ha-btn'), false);
   }
 });
-test('an import that an account change stopped does not release the lock of the next one', async t => {
+test('an import that an account change stopped keeps the lock until its last request ends', async t => {
   const f = setup(t);
   f.paste(haFile('  A:\n    data:\n      - sentences: [one]\n'));
   const old = f.card._importHaSentencesToEditor();
   f.card._invalidateSession();
-  f.card._importBusy = true;
-  await old;
   assert.equal(f.card._importBusy, true);
+  assert.equal(f.card._lockImport(), null);
+  f.card._unlockImport({});
+  assert.equal(f.card._importBusy, true, 'only the owner releases the lock');
+  await old;
+  assert.equal(f.card._importBusy, false);
 });
 
 for (const language of ['en', 'pl']) test(`an entry Home Assistant refuses as invalid or too long says so (${language})`, async t => {

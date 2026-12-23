@@ -14,7 +14,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .const import DOMAIN, SIGNAL_SENTENCES_CHANGED
 from .issues import async_update_folder_issue, async_update_validation_issue
-from .storage import SentenceStorage
+from .storage import SentenceStorage, error_place
 from .websocket_api import all_household_can_read
 
 _LOGGER = logging.getLogger(__name__)
@@ -44,18 +44,19 @@ class SentenceCountCoordinator(DataUpdateCoordinator[dict[str, Any] | None]):
         # household read policy, so the files are checked in either case.
         try:
             summary = await self.storage.validation_summary()
-        except (OSError, ValueError) as err:
+        except Exception as err:  # noqa: BLE001 - an unreadable file is counted, not raised
+            _LOGGER.debug("Could not check managed sentences: %s", error_place(err))
             async_update_folder_issue(self.hass, True)
             if not all_household_can_read(self.entry):
                 return None
-            raise UpdateFailed("Could not check managed sentences") from err
+            raise UpdateFailed("Could not check managed sentences") from None
         async_update_folder_issue(self.hass, False)
         async_update_validation_issue(self.hass, summary)
         if not all_household_can_read(self.entry):
             return None
         try:
             count: int | None = len(await self.storage.list_all(require_complete=True))
-        except (OSError, ValueError):
+        except Exception:  # noqa: BLE001 - the validation result reports the file
             count = None
         if not all_household_can_read(self.entry):
             return None

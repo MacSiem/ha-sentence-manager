@@ -29,9 +29,13 @@ from homeassistant.core import HomeAssistant
 
 from .const import DOMAIN
 from .storage import (
+    InvalidEntryError,
     InvalidSentenceError,
     SentenceConflictError,
+    SentenceFileError,
+    SentenceFolderError,
     SentenceStorage,
+    error_place,
     plain_slot_value,
 )
 
@@ -70,6 +74,45 @@ def _storage(
     return storage
 
 
+def _send_failed(
+    connection: websocket_api.ActiveConnection, msg_id: int, action: str, err: Exception
+) -> None:
+    """Report an unexpected error without its text, which may quote sentences."""
+    _LOGGER.error("%s failed: %s", action, error_place(err))
+    connection.send_error(
+        msg_id,
+        f"{action}_failed",
+        f"The {action} request failed ({type(err).__name__}). See the Home Assistant log.",
+    )
+
+
+def _send_storage_error(
+    connection: websocket_api.ActiveConnection, msg_id: int, action: str, err: Exception
+) -> None:
+    """Report why a change was refused; nothing was saved in any of these cases."""
+    if isinstance(err, SentenceConflictError):
+        connection.send_error(
+            msg_id,
+            "conflict",
+            "The sentence file changed since it was read. List the sentences again and retry.",
+        )
+        return
+    if isinstance(err, SentenceFileError):
+        connection.send_error(
+            msg_id,
+            "file_unreadable",
+            f"Home Assistant cannot read {err.placeholders['file']}, so nothing was changed.",
+            translation_key=err.translation_key,
+            translation_domain=DOMAIN,
+            translation_placeholders=err.placeholders,
+        )
+        return
+    if isinstance(err, ValueError) and not isinstance(err, SentenceFolderError):
+        _send_invalid(connection, msg_id, err)
+        return
+    _send_failed(connection, msg_id, action, err)
+
+
 def _send_invalid(
     connection: websocket_api.ActiveConnection, msg_id: int, err: ValueError
 ) -> None:
@@ -84,7 +127,9 @@ def _send_invalid(
             translation_placeholders=err.placeholders,
         )
         return
-    connection.send_error(msg_id, "invalid_payload", str(err))
+    # Only the integration's own errors have a text that never quotes the entry.
+    reason = str(err) if isinstance(err, InvalidEntryError) else "the entry is not valid"
+    connection.send_error(msg_id, "invalid_payload", reason)
 
 
 async def _async_require_read(
@@ -138,8 +183,7 @@ async def _ws_list(
         items = await storage.list_all(msg.get("language"))
     except Exception as err:  # noqa: BLE001 — surface as a WS error
         await _async_require_read(hass, connection)
-        _LOGGER.exception("list failed: %s", err)
-        connection.send_error(msg["id"], "list_failed", str(err))
+        _send_failed(connection, msg["id"], "list", err)
         return
     await _async_require_read(hass, connection)
     connection.send_result(msg["id"], items)
@@ -250,7 +294,9 @@ def _checked(
     try:
         return schema(data)
     except vol.Invalid as err:
-        connection.send_error(msg_id, websocket_api.ERR_INVALID_FORMAT, str(err))
+        # The rule and the field; the full path would name a slot of the entry.
+        field = f" in {err.path[0]}" if err.path and err.path[0] in SENTENCE_CREATE_FIELDS else ""
+        connection.send_error(msg_id, websocket_api.ERR_INVALID_FORMAT, f"{err.msg}{field}")
         return None
 
 
@@ -280,12 +326,8 @@ async def _ws_create(
         sentence_id = await storage.create(
             payload, context=connection.context(msg)
         )
-    except ValueError as err:
-        _send_invalid(connection, msg["id"], err)
-        return
     except Exception as err:  # noqa: BLE001
-        _LOGGER.exception("create failed: %s", err)
-        connection.send_error(msg["id"], "create_failed", str(err))
+        _send_storage_error(connection, msg["id"], "create", err)
         return
     connection.send_result(msg["id"], {"id": sentence_id})
 
@@ -319,15 +361,8 @@ async def _ws_update(
             context=connection.context(msg),
             keep_slot_types=True,
         )
-    except SentenceConflictError as err:
-        connection.send_error(msg["id"], "conflict", str(err))
-        return
-    except InvalidSentenceError as err:
-        _send_invalid(connection, msg["id"], err)
-        return
     except Exception as err:  # noqa: BLE001
-        _LOGGER.exception("update failed: %s", err)
-        connection.send_error(msg["id"], "update_failed", str(err))
+        _send_storage_error(connection, msg["id"], "update", err)
         return
     connection.send_result(msg["id"], {"ok": ok})
 
@@ -353,12 +388,8 @@ async def _ws_delete(
         ok = await storage.delete(
             msg["sentence_id"], msg["revision"], context=connection.context(msg)
         )
-    except SentenceConflictError as err:
-        connection.send_error(msg["id"], "conflict", str(err))
-        return
     except Exception as err:  # noqa: BLE001
-        _LOGGER.exception("delete failed: %s", err)
-        connection.send_error(msg["id"], "delete_failed", str(err))
+        _send_storage_error(connection, msg["id"], "delete", err)
         return
     connection.send_result(msg["id"], {"ok": ok})
 
@@ -381,8 +412,7 @@ async def _ws_reload(
             "conversation", "reload", {}, blocking=True
         )
     except Exception as err:  # noqa: BLE001
-        _LOGGER.exception("reload failed: %s", err)
-        connection.send_error(msg["id"], "reload_failed", str(err))
+        _send_failed(connection, msg["id"], "reload", err)
         return
     connection.send_result(msg["id"], {"ok": True})
 

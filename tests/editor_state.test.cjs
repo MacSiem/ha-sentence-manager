@@ -30,14 +30,14 @@ test('conflicting save keeps the draft, old revision and sibling sentence for re
   card.editSentence(0);
   card.shadowRoot.querySelector('#trigger-input').value='QA new {area}';
   let request;
-  card._apiUpdate=async(id,patch,revision)=>{request={id,patch,revision};throw new Error('conflict');};
+  card._apiUpdate=async(id,patch,revision)=>{request={id,patch,revision};throw Object.assign(new Error('raw text'),{code:'conflict'});};
   await card.saveSentence();
   assert.equal(card.shadowRoot.querySelector('#trigger-input').value,'QA new {area}');
   assert.equal(card.shadowRoot.querySelector('#response-input').value,'QA response');
   assert.equal(card.editingId,'qa-id');
   assert.equal(request.revision,'rev-before');
   assert.deepEqual(Array.from(request.patch.sentences),['QA new {area}','QA sibling']);
-  assert.match(card.shadowRoot.querySelector('.notification').textContent,/conflict/);
+  assert.match(card.shadowRoot.querySelector('.notification').textContent,/changed in the meantime/);
  } finally {dom.window.close();}
 });
 for (const role of [false, undefined]) test(`household or unresolved role ${role} can read and export but cannot edit or import`, () => {

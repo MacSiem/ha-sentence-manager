@@ -33,5 +33,8 @@ async def test_reload_reports_service_exception(hass: HomeAssistant, hass_ws_cli
     await client.send_json_auto_id({"type": "ha_sentence_manager/reload"})
     assert await client.receive_json() == {
         "id": 1, "type": "result", "success": False,
-        "error": {"code": "reload_failed", "message": "synthetic reload failure"},
+        "error": {
+            "code": "reload_failed",
+            "message": "The reload request failed (HomeAssistantError). See the Home Assistant log.",
+        },
     }

@@ -46,7 +46,7 @@ test('failed HA sentence read shows an error, then a successful retry clears it'
   try {
     hass.callWS=async()=>{throw new Error('QA backend unavailable');};
     await card._loadHaSentences();
-    assert.match(card._haSentencesError || '',/QA backend unavailable/);
+    assert.match(card._haSentencesError || '',/Home Assistant reported an error/);assert.doesNotMatch(card._haSentencesError,/QA backend/);
     hass.callWS=async()=>[];
     await card._loadHaSentences();
     assert.equal(card._haSentencesError,null);

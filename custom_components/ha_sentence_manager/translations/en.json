@@ -160,6 +160,15 @@
     },
     "invalid_sentence_template": {
       "message": "“{sentence}” is not a valid Assist sentence template. Check that every opening bracket has a matching closing bracket."
+    },
+    "sentence_file_unreadable": {
+      "message": "Home Assistant cannot read the file {file}, so nothing was changed. Correct or delete this file, then try again."
+    },
+    "sentence_files_failed": {
+      "message": "Home Assistant could not read or write the sentence files, so nothing was changed. Check the free disk space and the permissions of the custom_sentences folder, then try again."
+    },
+    "reload_failed": {
+      "message": "Assist could not reload the sentences. The sentence files themselves are saved. Check the Home Assistant log, then run Reload sentences."
     }
   },
   "issues": {

@@ -693,7 +693,7 @@ class UnreadableValueTests(unittest.TestCase):
                 self.assertEqual([["turn on qa"]], [row["sentences"] for row in rows])
                 self.assertIn("Failed to load", log.output[0])
                 self.assertNotIn(text[:15], log.output[0])
-                with self.assertRaises(storage_module.SentenceConflictError):
+                with self.assertRaises(storage_module.SentenceFileError):
                     storage._create_sync("en", "HassTurnOff", ["turn off qa"], {}, "", "en:HassTurnOff:v2_bbbbbbbb")
                 self.assertEqual(text, bad.read_text(encoding="utf-8"))
 

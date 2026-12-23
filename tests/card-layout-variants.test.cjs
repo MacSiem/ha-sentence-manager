@@ -334,7 +334,7 @@ test('reload: administrator only, only with ha_sentence_manager.reload, asks fir
   admin.hass.callService = async () => { throw new Error('denied'); };
   enabled.click();
   await flush();
-  assert.equal(toasts.at(-1), 'The sentences could not be reloaded. denied');
+  assert.equal(toasts.at(-1), 'The sentences could not be reloaded. Home Assistant reported an error. Check the Home Assistant log and try again.');
   assert.equal(toasts.length, 2, 'one message for one failure');
   assert.deepEqual(admin.calls.ws, [], 'the summary never reads over WebSocket');
   const tile = mount(admin.hass, { variant: 'tile', quick_actions: [] });

@@ -8,6 +8,9 @@ false, asks the conversation integration to reload the sentence files.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+import logging
 from typing import Any
 
 import voluptuous as vol
@@ -36,9 +39,13 @@ from .const import (
     SERVICE_UPDATE,
 )
 from .storage import (
+    InvalidEntryError,
     InvalidSentenceError,
     SentenceConflictError,
+    SentenceFileError,
+    SentenceFolderError,
     SentenceStorage,
+    error_place,
     validate_sentence_templates,
 )
 from .websocket_api import (
@@ -47,6 +54,8 @@ from .websocket_api import (
     SENTENCES_FIELD,
     SLOTS_FIELD,
 )
+
+_LOGGER = logging.getLogger(__name__)
 
 ATTR_RELOAD = "reload"
 ATTR_SENTENCE_ID = "sentence_id"
@@ -129,7 +138,10 @@ def _invalid(err: Exception) -> ServiceValidationError:
     return ServiceValidationError(
         translation_domain=DOMAIN,
         translation_key="invalid_sentence",
-        translation_placeholders={"error": str(err)},
+        translation_placeholders={
+            # Only the integration's own errors have a text that never quotes the entry.
+            "error": str(err) if isinstance(err, InvalidEntryError) else "wrong value"
+        },
     )
 
 
@@ -137,6 +149,33 @@ def _conflict() -> HomeAssistantError:
     return HomeAssistantError(
         translation_domain=DOMAIN, translation_key="sentence_conflict"
     )
+
+
+@contextmanager
+def _storage_errors(action: str) -> Iterator[None]:
+    """Turn storage errors into translated ones, without the original.
+
+    Home Assistant logs a chained error with its text, which may quote sentences.
+    """
+    try:
+        yield
+    except HomeAssistantError:
+        raise
+    except SentenceConflictError:
+        raise _conflict() from None
+    except SentenceFileError as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key=err.translation_key,
+            translation_placeholders=err.placeholders,
+        ) from None
+    except Exception as err:  # noqa: BLE001
+        if isinstance(err, ValueError) and not isinstance(err, SentenceFolderError):
+            raise _invalid(err) from None
+        _LOGGER.error("%s failed: %s", action, error_place(err))
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="sentence_files_failed"
+        ) from None
 
 
 async def _async_current_revision(
@@ -152,9 +191,17 @@ async def _async_current_revision(
 
 
 async def _async_reload_conversation(hass: HomeAssistant, call: ServiceCall) -> None:
-    await hass.services.async_call(
-        "conversation", "reload", {}, blocking=True, context=call.context
-    )
+    try:
+        await hass.services.async_call(
+            "conversation", "reload", {}, blocking=True, context=call.context
+        )
+    except Unauthorized:
+        raise
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.error("reload failed: %s", error_place(err))
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="reload_failed"
+        ) from None
 
 
 def async_register_services(hass: HomeAssistant) -> None:
@@ -177,12 +224,8 @@ def async_register_services(hass: HomeAssistant) -> None:
             "slots": call.data.get("slots") or {},
             "response": call.data.get("response") or "",
         }
-        try:
+        with _storage_errors("create"):
             sentence_id = await _storage(hass).create(payload, context=call.context)
-        except SentenceConflictError as err:
-            raise _conflict() from err
-        except ValueError as err:
-            raise _invalid(err) from err
         if call.data[ATTR_RELOAD]:
             await _async_reload_conversation(hass, call)
         return {"id": sentence_id}
@@ -197,21 +240,15 @@ def async_register_services(hass: HomeAssistant) -> None:
             if key in call.data
         }
         if "sentences" in patch:
-            try:
+            with _storage_errors("update"):
                 validate_sentence_templates(patch["sentences"])
-            except InvalidSentenceError as err:
-                raise _invalid(err) from err
-        try:
+        with _storage_errors("update"):
             revision = await _async_current_revision(
                 storage, sentence_id, call.data.get(ATTR_REVISION)
             )
             changed = await storage.update(
                 sentence_id, patch, revision, context=call.context
             )
-        except SentenceConflictError as err:
-            raise _conflict() from err
-        except ValueError as err:
-            raise _invalid(err) from err
         if not changed:
             raise _not_found(sentence_id)
         if call.data[ATTR_RELOAD]:
@@ -222,15 +259,11 @@ def async_register_services(hass: HomeAssistant) -> None:
         await _async_require_admin(hass, call)
         storage = _storage(hass)
         sentence_id = call.data[ATTR_SENTENCE_ID]
-        try:
+        with _storage_errors("delete"):
             revision = await _async_current_revision(
                 storage, sentence_id, call.data.get(ATTR_REVISION)
             )
             changed = await storage.delete(sentence_id, revision, context=call.context)
-        except SentenceConflictError as err:
-            raise _conflict() from err
-        except ValueError as err:
-            raise _invalid(err) from err
         if not changed:
             raise _not_found(sentence_id)
         if call.data[ATTR_RELOAD]:
@@ -239,10 +272,8 @@ def async_register_services(hass: HomeAssistant) -> None:
 
     async def _handle_list(call: ServiceCall) -> ServiceResponse:
         user = await _async_require_admin(hass, call)
-        try:
+        with _storage_errors("list"):
             items = await _storage(hass).list_all(call.data.get(ATTR_LANGUAGE))
-        except ValueError as err:
-            raise _invalid(err) from err
         if user is None:
             # Automations and scripts get what they need to update or delete an
             # entry, not the phrases, slots and responses themselves.

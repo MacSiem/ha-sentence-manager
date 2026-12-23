@@ -26,7 +26,7 @@ async def async_get_config_entry_diagnostics(
     if storage is not None:
         try:
             summary = await storage.validation_summary()
-        except (OSError, ValueError):  # diagnostics must not fail on unreadable files
+        except Exception:  # noqa: BLE001 - diagnostics must not fail on unreadable files
             summary = None
         if summary is not None:
             validation = {

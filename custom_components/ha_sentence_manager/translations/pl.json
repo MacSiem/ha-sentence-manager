@@ -160,6 +160,15 @@
     },
     "invalid_sentence_template": {
       "message": "„{sentence}” nie jest poprawnym szablonem zdania Assist. Sprawdź, czy każdy nawias otwierający ma nawias zamykający."
+    },
+    "sentence_file_unreadable": {
+      "message": "Home Assistant nie może odczytać pliku {file}, więc nic nie zmieniono. Popraw ten plik lub usuń go i spróbuj ponownie."
+    },
+    "sentence_files_failed": {
+      "message": "Home Assistant nie mógł odczytać lub zapisać plików ze zdaniami, więc nic nie zmieniono. Sprawdź wolne miejsce na dysku i uprawnienia folderu custom_sentences, a potem spróbuj ponownie."
+    },
+    "reload_failed": {
+      "message": "Assist nie mógł przeładować zdań. Same pliki ze zdaniami są zapisane. Sprawdź dziennik Home Assistant, a potem uruchom Przeładuj zdania."
     }
   },
   "issues": {
